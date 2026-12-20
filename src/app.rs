@@ -17,7 +17,6 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 
 use sturm::blocklist;
 use sturm::input::{self, HOME_URL};
-use sturm::json::quote;
 use sturm::pages;
 use sturm::store::{self, Store};
 use sturm::tabs::{TabId, TabModel};
@@ -56,7 +55,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn logical_size(window: &Window) -> (u32, u32) {
     let s = window.inner_size().to_logical::<f64>(window.scale_factor());
-    (s.width.round().max(1.0) as u32, s.height.round().max(1.0) as u32)
+    (
+        s.width.round().max(1.0) as u32,
+        s.height.round().max(1.0) as u32,
+    )
 }
 
 fn chrome_rect(window: &Window) -> Rect {
@@ -116,7 +118,9 @@ impl Browser {
     }
 
     fn unix_ts() -> u64 {
-        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
     }
 
     // ---------------------------------------------------------------- views
@@ -161,8 +165,7 @@ impl Browser {
         let builder = if cfg!(target_os = "linux") && self.protocol_registered {
             builder
         } else {
-        builder
-            .with_custom_protocol("sturm".into(), move |_id, req| {
+            builder.with_custom_protocol("sturm".into(), move |_id, req| {
                 let uri = req.uri().to_string();
                 let html = {
                     let s = lock(&store);
@@ -177,11 +180,12 @@ impl Browser {
                         .header("Content-Type", "text/html; charset=utf-8")
                         .header("Cache-Control", "no-store")
                         .body(Cow::Owned(h.into_bytes())),
-                    None => Response::builder().status(404).body(Cow::Borrowed(&b"not found"[..])),
+                    None => Response::builder()
+                        .status(404)
+                        .body(Cow::Borrowed(&b"not found"[..])),
                 }
                 .expect("static response")
             })
-
         };
         self.protocol_registered = true;
 
@@ -211,7 +215,11 @@ impl Browser {
             return;
         }
         if !self.views.contains_key(&id) {
-            let url = self.model.get(id).map(|t| t.url.clone()).unwrap_or_default();
+            let url = self
+                .model
+                .get(id)
+                .map(|t| t.url.clone())
+                .unwrap_or_default();
             self.model.set_suspended(id, false);
             self.model.set_loading(id, true);
             self.make_content(id, &url);
@@ -251,7 +259,9 @@ impl Browser {
     }
 
     fn navigate(&mut self, url: String) {
-        let Some(id) = self.model.active_id() else { return };
+        let Some(id) = self.model.active_id() else {
+            return;
+        };
         self.model.set_url(id, url.clone());
         self.model.set_loading(id, true);
         match self.views.get(&id) {
@@ -281,7 +291,9 @@ impl Browser {
             .active()
             .is_some_and(|t| lock(&self.store).is_bookmarked(&t.url));
         let json = ui::state_json(&self.model, bookmarked);
-        let _ = self.ui.evaluate_script(&format!("window.sturm&&window.sturm.render({json})"));
+        let _ = self
+            .ui
+            .evaluate_script(&format!("window.sturm&&window.sturm.render({json})"));
     }
 
     fn sync_title(&self) {
@@ -290,7 +302,9 @@ impl Browser {
 
     fn focus_address_bar(&self) {
         let _ = self.ui.focus();
-        let _ = self.ui.evaluate_script("window.sturm&&window.sturm.focusAddr()");
+        let _ = self
+            .ui
+            .evaluate_script("window.sturm&&window.sturm.focusAddr()");
     }
 
     fn on_ui(&mut self, msg: &str) {
@@ -332,7 +346,11 @@ impl Browser {
             "reload" => {
                 let loading = self.model.active().is_some_and(|t| t.loading);
                 if let Some(v) = self.active_view() {
-                    let _ = v.evaluate_script(if loading { "window.stop()" } else { "location.reload()" });
+                    let _ = v.evaluate_script(if loading {
+                        "window.stop()"
+                    } else {
+                        "location.reload()"
+                    });
                 }
                 if loading {
                     if let Some(id) = self.model.active_id() {
@@ -455,8 +473,13 @@ impl Browser {
             2 => {
                 let ok = self.model.len() == 3 && self.views.len() == 3;
                 let active = self.model.active_id();
-                let background: Vec<TabId> =
-                    self.model.tabs().iter().map(|t| t.id).filter(|t| Some(*t) != active).collect();
+                let background: Vec<TabId> = self
+                    .model
+                    .tabs()
+                    .iter()
+                    .map(|t| t.id)
+                    .filter(|t| Some(*t) != active)
+                    .collect();
                 for t in background {
                     self.views.remove(&t);
                     self.model.set_suspended(t, true);
@@ -470,7 +493,9 @@ impl Browser {
             }
             _ => {
                 let suspended = self.model.tabs().iter().filter(|t| t.suspended).count();
-                let ok = self.views.len() == 2 && suspended == 1 && self.model.active_id() == self.smoke_first;
+                let ok = self.views.len() == 2
+                    && suspended == 1
+                    && self.model.active_id() == self.smoke_first;
                 if ok {
                     let first = self.smoke_first.unwrap_or(0);
                     self.close_tab(first);
@@ -504,7 +529,10 @@ impl Browser {
     /// Periodic work: free the memory of tabs that have been idle for a while.
     fn tick(&mut self, flow: &mut ControlFlow) {
         if self.smoke && Instant::now() >= self.smoke_deadline {
-            eprintln!("SMOKE FAILED: timed out (ui_ready={}, loaded={})", self.ui_ready, self.first_load_done);
+            eprintln!(
+                "SMOKE FAILED: timed out (ui_ready={}, loaded={})",
+                self.ui_ready, self.first_load_done
+            );
             *flow = ControlFlow::ExitWithCode(1);
             return;
         }
@@ -553,14 +581,25 @@ pub fn run(opts: Options) -> ! {
         use gtk::prelude::*;
         use tao::platform::unix::WindowExtUnix;
         let fixed = gtk::Fixed::new();
-        window.default_vbox().expect("tao window has no vbox").pack_start(&fixed, true, true, 0);
+        window
+            .default_vbox()
+            .expect("tao window has no vbox")
+            .pack_start(&fixed, true, true, 0);
         fixed.show_all();
         fixed
     };
 
     let dir = data_dir();
-    let store = Arc::new(Mutex::new(if opts.smoke { Store::in_memory() } else { Store::open(&dir) }));
-    let mut ctx = WebContext::new(if opts.smoke { None } else { Some(dir.join("webview")) });
+    let store = Arc::new(Mutex::new(if opts.smoke {
+        Store::in_memory()
+    } else {
+        Store::open(&dir)
+    }));
+    let mut ctx = WebContext::new(if opts.smoke {
+        None
+    } else {
+        Some(dir.join("webview"))
+    });
 
     let p_ui = proxy.clone();
     let chrome = WebViewBuilder::new_with_web_context(&mut ctx)
@@ -611,7 +650,9 @@ pub fn run(opts: Options) -> ! {
     let start = if opts.smoke {
         "about:blank".to_string()
     } else {
-        opts.start_url.as_deref().map_or_else(|| HOME_URL.to_string(), input::resolve)
+        opts.start_url
+            .as_deref()
+            .map_or_else(|| HOME_URL.to_string(), input::resolve)
     };
     browser.open_tab(&start);
 
@@ -621,13 +662,22 @@ pub fn run(opts: Options) -> ! {
         warm_dns(hosts);
     }
 
-    let tick = if opts.smoke { Duration::from_secs(1) } else { TICK };
-    let _ = quote; // keep the helper linked for debugging builds
+    let tick = if opts.smoke {
+        Duration::from_secs(1)
+    } else {
+        TICK
+    };
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + tick);
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
-            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => browser.relayout(),
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *flow = ControlFlow::Exit,
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => browser.relayout(),
             Event::UserEvent(ev) => browser.on_user(ev, flow),
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => browser.tick(flow),
             _ => {}

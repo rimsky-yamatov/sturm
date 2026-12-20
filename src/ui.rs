@@ -12,7 +12,17 @@ pub const CHROME_HEIGHT: u32 = 76;
 
 /// Commands that a web page is allowed to send to the browser (keyboard shortcuts only).
 pub const KEY_COMMANDS: &[&str] = &[
-    "new", "close", "focus", "reload", "bookmark", "history", "bookmarks", "next", "prev", "back", "forward",
+    "new",
+    "close",
+    "focus",
+    "reload",
+    "bookmark",
+    "history",
+    "bookmarks",
+    "next",
+    "prev",
+    "back",
+    "forward",
 ];
 
 /// Shortcut capture script, injected into the chrome and every page.
@@ -102,7 +112,9 @@ mod tests {
         let b = m.open("sturm://history", 0);
         m.set_loading(b, false);
         let j = state_json(&m, true);
-        assert!(j.starts_with("{\"tabs\":[{\"id\":1,\"title\":\"A \\\"quoted\\\"\",\"active\":false"));
+        assert!(
+            j.starts_with("{\"tabs\":[{\"id\":1,\"title\":\"A \\\"quoted\\\"\",\"active\":false")
+        );
         assert!(j.contains("\"url\":\"sturm://history\""));
         assert!(j.contains("\"bookmarked\":true"));
         assert!(j.ends_with("\"loading\":false}"));
@@ -111,7 +123,10 @@ mod tests {
     #[test]
     fn empty_model_is_valid() {
         let j = state_json(&TabModel::new(), false);
-        assert_eq!(j, "{\"tabs\":[],\"url\":\"\",\"bookmarked\":false,\"loading\":false}");
+        assert_eq!(
+            j,
+            "{\"tabs\":[],\"url\":\"\",\"bookmarked\":false,\"loading\":false}"
+        );
     }
 
     #[test]
@@ -132,7 +147,19 @@ mod tests {
 
     #[test]
     fn every_shortcut_command_is_whitelisted() {
-        for c in ["new", "close", "focus", "reload", "bookmark", "history", "bookmarks", "next", "prev", "back", "forward"] {
+        for c in [
+            "new",
+            "close",
+            "focus",
+            "reload",
+            "bookmark",
+            "history",
+            "bookmarks",
+            "next",
+            "prev",
+            "back",
+            "forward",
+        ] {
             assert!(KEY_COMMANDS.contains(&c));
             assert!(SHORTCUT_JS.contains(&format!("c = '{c}'")), "{c}");
         }

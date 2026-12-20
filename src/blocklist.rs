@@ -69,7 +69,10 @@ pub fn is_blocked_url(url: &str) -> bool {
 
 /// The list as a JavaScript array literal.
 pub fn js_array() -> String {
-    let items: Vec<String> = BLOCKED_HOSTS.iter().map(|h| crate::json::quote(h)).collect();
+    let items: Vec<String> = BLOCKED_HOSTS
+        .iter()
+        .map(|h| crate::json::quote(h))
+        .collect();
     format!("[{}]", items.join(","))
 }
 
@@ -157,7 +160,9 @@ mod tests {
 
     #[test]
     fn url_matching() {
-        assert!(is_blocked_url("https://securepubads.g.doubleclick.net/x.js"));
+        assert!(is_blocked_url(
+            "https://securepubads.g.doubleclick.net/x.js"
+        ));
         assert!(!is_blocked_url("https://www.google.com/"));
         assert!(!is_blocked_url("about:blank"));
     }
@@ -167,7 +172,10 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for h in BLOCKED_HOSTS {
             assert!(seen.insert(*h), "duplicate {h}");
-            assert!(h.contains('.') && !h.starts_with('.') && !h.ends_with('.'), "{h}");
+            assert!(
+                h.contains('.') && !h.starts_with('.') && !h.ends_with('.'),
+                "{h}"
+            );
             assert_eq!(*h, h.to_ascii_lowercase());
         }
     }

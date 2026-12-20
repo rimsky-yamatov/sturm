@@ -36,7 +36,11 @@ pub struct TabModel {
 
 impl TabModel {
     pub fn new() -> Self {
-        Self { tabs: Vec::new(), active: None, next_id: 1 }
+        Self {
+            tabs: Vec::new(),
+            active: None,
+            next_id: 1,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -122,7 +126,11 @@ impl TabModel {
     pub fn neighbor(&self, forward: bool) -> Option<TabId> {
         let i = self.active.and_then(|a| self.index_of(a))?;
         let n = self.tabs.len();
-        let j = if forward { (i + 1) % n } else { (i + n - 1) % n };
+        let j = if forward {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        };
         Some(self.tabs[j].id)
     }
 

@@ -36,7 +36,11 @@ pub struct Hardening {
     started: bool,
 }
 
-unsafe extern "C" fn on_saved(source: *mut glib::gobject_ffi::GObject, res: *mut gio_ffi::GAsyncResult, data: *mut c_void) {
+unsafe extern "C" fn on_saved(
+    source: *mut glib::gobject_ffi::GObject,
+    res: *mut gio_ffi::GAsyncResult,
+    data: *mut c_void,
+) {
     // SAFETY: `data` is the `Rc<Shared>` leaked by `start_compile`; this runs once.
     let shared = Rc::from_raw(data as *const Shared);
     let mut err: *mut glib::ffi::GError = ptr::null_mut();
@@ -64,7 +68,11 @@ impl Hardening {
             Ok(c) => unsafe { ffi::webkit_user_content_filter_store_new(c.as_ptr()) },
             Err(_) => ptr::null_mut(),
         };
-        Self { store, shared: Rc::new(Shared::default()), started: false }
+        Self {
+            store,
+            shared: Rc::new(Shared::default()),
+            started: false,
+        }
     }
 
     /// Apply cookie policy and the content blocker to a freshly created tab.
@@ -84,7 +92,8 @@ impl Hardening {
         }
         let filter = self.shared.filter.get();
         if !filter.is_null() {
-            let p: glib::translate::Stash<'_, *mut ffi::WebKitUserContentManager, _> = manager.to_glib_none();
+            let p: glib::translate::Stash<'_, *mut ffi::WebKitUserContentManager, _> =
+                manager.to_glib_none();
             // SAFETY: both pointers are live GObjects owned by WebKit / this struct.
             unsafe { ffi::webkit_user_content_manager_add_filter(p.0, filter) };
             return;

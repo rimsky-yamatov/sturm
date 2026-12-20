@@ -89,14 +89,22 @@ pub fn format_ts(ts: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", secs / 3600, (secs % 3600) / 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60
+    )
 }
 
 fn link(url: &str, title: &str) -> String {
     let shown = if title.trim().is_empty() { url } else { title };
     // Only http(s) links are clickable; anything else is shown as text.
     if url.starts_with("http://") || url.starts_with("https://") {
-        format!("<a href=\"{}\">{}</a>", escape_html(url), escape_html(shown))
+        format!(
+            "<a href=\"{}\">{}</a>",
+            escape_html(url),
+            escape_html(shown)
+        )
     } else {
         escape_html(shown)
     }
@@ -129,7 +137,13 @@ pub fn bookmarks_page(bookmarks: &[Bookmark]) -> String {
     }
     let items: String = bookmarks
         .iter()
-        .map(|b| format!("<li>{}<span class=\"u\">{}</span></li>", link(&b.url, &b.title), escape_html(&b.url)))
+        .map(|b| {
+            format!(
+                "<li>{}<span class=\"u\">{}</span></li>",
+                link(&b.url, &b.title),
+                escape_html(&b.url)
+            )
+        })
         .collect();
     shell("ブックマーク", &format!("<ul>{items}</ul>"))
 }
@@ -143,7 +157,10 @@ mod tests {
         assert_eq!(route("sturm://history"), Some("history"));
         assert_eq!(route("sturm://bookmarks/"), Some("bookmarks"));
         assert_eq!(route("http://sturm.localhost/history"), Some("history"));
-        assert_eq!(route("https://sturm.localhost/bookmarks?x=1"), Some("bookmarks"));
+        assert_eq!(
+            route("https://sturm.localhost/bookmarks?x=1"),
+            Some("bookmarks")
+        );
         assert_eq!(route("sturm://other"), None);
         assert_eq!(route("https://example.com/history"), None);
         assert_eq!(route("about:blank"), None);
@@ -151,13 +168,20 @@ mod tests {
 
     #[test]
     fn display_url_normalizes_internal_pages() {
-        assert_eq!(display_url("http://sturm.localhost/history"), "sturm://history");
+        assert_eq!(
+            display_url("http://sturm.localhost/history"),
+            "sturm://history"
+        );
         assert_eq!(display_url("https://example.com/"), "https://example.com/");
     }
 
     #[test]
     fn html_is_escaped() {
-        let e = HistoryEntry { ts: 0, url: "https://x.example/?a=1&b=<2>".into(), title: "<script>alert(1)</script>".into() };
+        let e = HistoryEntry {
+            ts: 0,
+            url: "https://x.example/?a=1&b=<2>".into(),
+            title: "<script>alert(1)</script>".into(),
+        };
         let page = history_page(&[&e]);
         assert!(!page.contains("<script>alert"));
         assert!(page.contains("&lt;script&gt;"));
@@ -166,7 +190,10 @@ mod tests {
 
     #[test]
     fn non_http_urls_are_not_links() {
-        let b = Bookmark { url: "javascript:alert(1)".into(), title: "x".into() };
+        let b = Bookmark {
+            url: "javascript:alert(1)".into(),
+            title: "x".into(),
+        };
         let page = bookmarks_page(&[b]);
         assert!(!page.contains("href=\"javascript"));
     }

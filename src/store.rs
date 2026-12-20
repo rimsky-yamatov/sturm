@@ -41,7 +41,13 @@ pub fn default_data_dir() -> PathBuf {
 
 fn clean(s: &str) -> String {
     s.chars()
-        .map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c })
+        .map(|c| {
+            if c == '\t' || c == '\n' || c == '\r' {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -61,11 +67,17 @@ impl Store {
     /// Open (and create) the store in `dir`.
     pub fn open(dir: &Path) -> Self {
         let _ = fs::create_dir_all(dir);
-        let mut s = Self { dir: Some(dir.to_path_buf()), ..Self::default() };
+        let mut s = Self {
+            dir: Some(dir.to_path_buf()),
+            ..Self::default()
+        };
         if let Ok(text) = fs::read_to_string(dir.join("bookmarks.tsv")) {
             for line in text.lines() {
                 if let Some((url, title)) = line.split_once('\t') {
-                    s.bookmarks.push(Bookmark { url: url.into(), title: title.into() });
+                    s.bookmarks.push(Bookmark {
+                        url: url.into(),
+                        title: title.into(),
+                    });
                 }
             }
         }
@@ -74,7 +86,11 @@ impl Store {
                 let mut it = line.splitn(3, '\t');
                 if let (Some(ts), Some(url), Some(title)) = (it.next(), it.next(), it.next()) {
                     if let Ok(ts) = ts.parse() {
-                        s.history.push(HistoryEntry { ts, url: url.into(), title: title.into() });
+                        s.history.push(HistoryEntry {
+                            ts,
+                            url: url.into(),
+                            title: title.into(),
+                        });
                     }
                 }
             }
@@ -102,7 +118,10 @@ impl Store {
             false
         } else {
             let title = if title.trim().is_empty() { url } else { title };
-            self.bookmarks.push(Bookmark { url: url.into(), title: clean(title) });
+            self.bookmarks.push(Bookmark {
+                url: url.into(),
+                title: clean(title),
+            });
             true
         };
         self.rewrite_bookmarks();
@@ -119,9 +138,17 @@ impl Store {
             }
             return;
         }
-        let entry = HistoryEntry { ts, url: url.into(), title: clean(title) };
+        let entry = HistoryEntry {
+            ts,
+            url: url.into(),
+            title: clean(title),
+        };
         if let Some(dir) = &self.dir {
-            if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(dir.join("history.tsv")) {
+            if let Ok(mut f) = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("history.tsv"))
+            {
                 let _ = writeln!(f, "{}\t{}\t{}", entry.ts, entry.url, entry.title);
             }
         }
@@ -155,7 +182,11 @@ impl Store {
 
     fn rewrite_bookmarks(&self) {
         if let Some(dir) = &self.dir {
-            let text: String = self.bookmarks.iter().map(|b| format!("{}\t{}\n", b.url, b.title)).collect();
+            let text: String = self
+                .bookmarks
+                .iter()
+                .map(|b| format!("{}\t{}\n", b.url, b.title))
+                .collect();
             let _ = fs::write(dir.join("bookmarks.tsv"), text);
         }
     }
@@ -218,7 +249,9 @@ mod tests {
     fn history_is_capped_on_open() {
         let dir = temp("cap");
         fs::create_dir_all(&dir).unwrap();
-        let text: String = (0..HISTORY_CAP + 50).map(|i| format!("{i}\thttps://x.example/{i}\tt\n")).collect();
+        let text: String = (0..HISTORY_CAP + 50)
+            .map(|i| format!("{i}\thttps://x.example/{i}\tt\n"))
+            .collect();
         fs::write(dir.join("history.tsv"), text).unwrap();
         let s = Store::open(&dir);
         assert_eq!(s.recent_history(usize::MAX).len(), HISTORY_CAP);
@@ -234,7 +267,10 @@ mod tests {
         s.add_history(3, "https://b.example/2", "");
         s.add_history(4, "https://c.example/1", "");
         s.add_history(5, "about:blank", "");
-        assert_eq!(s.top_hosts(2), vec!["b.example".to_string(), "a.example".to_string()]);
+        assert_eq!(
+            s.top_hosts(2),
+            vec!["b.example".to_string(), "a.example".to_string()]
+        );
     }
 
     #[test]

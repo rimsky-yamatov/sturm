@@ -47,7 +47,11 @@ pub fn resolve(input: &str) -> String {
     if looks_like_host(s) {
         let (auth, _) = split_authority(s);
         let host = host_only(auth);
-        let scheme = if is_local_host(&host) { "http" } else { "https" };
+        let scheme = if is_local_host(&host) {
+            "http"
+        } else {
+            "https"
+        };
         return format!("{scheme}://{s}");
     }
     search_url(s)
@@ -58,7 +62,10 @@ fn scheme_of(s: &str) -> Option<String> {
     let idx = s.find("://")?;
     let scheme = &s[..idx];
     if !scheme.is_empty()
-        && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
         && scheme
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
@@ -95,9 +102,12 @@ fn valid_port(p: &str) -> bool {
 fn is_ipv4(h: &str) -> bool {
     let parts: Vec<&str> = h.split('.').collect();
     parts.len() == 4
-        && parts
-            .iter()
-            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n <= 255))
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.len() <= 3
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && p.parse::<u16>().is_ok_and(|n| n <= 255)
+        })
 }
 
 /// Does the text look like `host[:port][/path]` rather than a search query?
@@ -134,7 +144,13 @@ fn looks_like_host(s: &str) -> bool {
         return false;
     }
     match host.rsplit_once('.') {
-        Some((_, tld)) => tld.chars().count() >= 2 && tld.chars().all(|c| c.is_alphabetic() || c == '-' || c.is_ascii_digit()) && tld.chars().any(|c| c.is_alphabetic()),
+        Some((_, tld)) => {
+            tld.chars().count() >= 2
+                && tld
+                    .chars()
+                    .all(|c| c.is_alphabetic() || c == '-' || c.is_ascii_digit())
+                && tld.chars().any(|c| c.is_alphabetic())
+        }
         None => false,
     }
 }
@@ -165,7 +181,9 @@ pub fn is_local_host(host: &str) -> bool {
             || (o[0] == 172 && (16..=31).contains(&o[1]))
             || (o[0] == 169 && o[1] == 254);
     }
-    h.starts_with("fe80:") || h.starts_with("fc") && h.contains(':') || h.starts_with("fd") && h.contains(':')
+    h.starts_with("fe80:")
+        || h.starts_with("fc") && h.contains(':')
+        || h.starts_with("fd") && h.contains(':')
 }
 
 #[cfg(test)]
@@ -180,7 +198,10 @@ mod tests {
 
     #[test]
     fn full_urls_are_kept() {
-        assert_eq!(resolve("https://example.com/a?b=c"), "https://example.com/a?b=c");
+        assert_eq!(
+            resolve("https://example.com/a?b=c"),
+            "https://example.com/a?b=c"
+        );
         assert_eq!(resolve("http://example.com"), "http://example.com");
         assert_eq!(resolve("sturm://history"), "sturm://history");
         assert_eq!(resolve("about:blank"), "about:blank");
@@ -223,7 +244,10 @@ mod tests {
 
     #[test]
     fn host_extraction() {
-        assert_eq!(host_of("https://User:pw@Example.COM:8443/a").as_deref(), Some("example.com"));
+        assert_eq!(
+            host_of("https://User:pw@Example.COM:8443/a").as_deref(),
+            Some("example.com")
+        );
         assert_eq!(host_of("http://[::1]:80/").as_deref(), Some("::1"));
         assert_eq!(host_of("about:blank"), None);
         assert_eq!(host_of("https:///x"), None);
@@ -231,10 +255,24 @@ mod tests {
 
     #[test]
     fn local_host_detection() {
-        for h in ["localhost", "a.localhost", "127.0.0.1", "10.1.2.3", "172.20.0.1", "169.254.1.1", "printer.local", "::1"] {
+        for h in [
+            "localhost",
+            "a.localhost",
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.20.0.1",
+            "169.254.1.1",
+            "printer.local",
+            "::1",
+        ] {
             assert!(is_local_host(h), "{h}");
         }
-        for h in ["example.com", "172.32.0.1", "8.8.8.8", "localhost.example.com"] {
+        for h in [
+            "example.com",
+            "172.32.0.1",
+            "8.8.8.8",
+            "localhost.example.com",
+        ] {
             assert!(!is_local_host(h), "{h}");
         }
     }
