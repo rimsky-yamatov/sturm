@@ -102,6 +102,10 @@ struct Browser {
     smoke_deadline: Instant,
     ui_ready: bool,
     first_load_done: bool,
+    smoke_step: u8,
+    smoke_expect: Option<TabId>,
+    smoke_first: Option<TabId>,
+    protocol_registered: bool,
     #[cfg(target_os = "linux")]
     hardening: crate::linux::Hardening,
 }
@@ -150,7 +154,14 @@ impl Browser {
             .with_new_window_req_handler(move |u, _| {
                 let _ = lock(&p_new).send_event(UserEvent::OpenTab(u));
                 NewWindowResponse::Deny
-            })
+            });
+
+        // WebKitGTK shares one protocol table per WebContext, so register it only once there;
+        // WebView2 needs it on every WebView.
+        let builder = if cfg!(target_os = "linux") && self.protocol_registered {
+            builder
+        } else {
+        builder
             .with_custom_protocol("sturm".into(), move |_id, req| {
                 let uri = req.uri().to_string();
                 let html = {
@@ -169,7 +180,10 @@ impl Browser {
                     None => Response::builder().status(404).body(Cow::Borrowed(&b"not found"[..])),
                 }
                 .expect("static response")
-            });
+            })
+
+        };
+        self.protocol_registered = true;
 
         #[cfg(not(target_os = "linux"))]
         let view = attach(builder, &self.window);
@@ -370,8 +384,19 @@ impl Browser {
     // -------------------------------------------------------------- events
 
     fn on_user(&mut self, ev: UserEvent, flow: &mut ControlFlow) {
+        if std::env::var_os("STURM_TRACE").is_some() {
+            eprintln!("event: {ev:?}");
+        }
         match ev {
-            UserEvent::Ui(m) => self.on_ui(&m),
+            UserEvent::Ui(m) => {
+                self.on_ui(&m);
+                // The first page may finish loading before the chrome reports ready.
+                if self.smoke && m == "ready" && self.first_load_done {
+                    if let Some(id) = self.model.active_id() {
+                        self.smoke_advance(id, flow);
+                    }
+                }
+            }
             UserEvent::Key(k) => self.on_key(&k),
             UserEvent::OpenTab(url) => {
                 if input::host_of(&url).is_some() {
@@ -396,11 +421,74 @@ impl Browser {
                     self.first_load_done = true;
                 }
                 self.push_ui();
-                if self.smoke && self.ui_ready && self.first_load_done {
-                    println!("SMOKE OK");
-                    *flow = ControlFlow::ExitWithCode(0);
+                if self.smoke && done {
+                    self.smoke_advance(id, flow);
                 }
             }
+        }
+    }
+
+    /// Scripted end-to-end check used by `--smoke`: open tabs, serve built-in pages,
+    /// suspend background tabs, resume one, and verify the bookkeeping at each step.
+    fn smoke_advance(&mut self, id: TabId, flow: &mut ControlFlow) {
+        if !self.ui_ready {
+            return;
+        }
+        if self.smoke_expect.is_some_and(|e| e != id) {
+            return;
+        }
+        let ok = match self.smoke_step {
+            0 => {
+                self.smoke_first = Some(id);
+                self.smoke_step = 1;
+                self.open_tab("sturm://history");
+                self.smoke_expect = self.model.active_id();
+                true
+            }
+            1 => {
+                let ok = self.model.len() == 2 && self.views.len() == 2;
+                self.smoke_step = 2;
+                self.open_tab("sturm://bookmarks");
+                self.smoke_expect = self.model.active_id();
+                ok
+            }
+            2 => {
+                let ok = self.model.len() == 3 && self.views.len() == 3;
+                let active = self.model.active_id();
+                let background: Vec<TabId> =
+                    self.model.tabs().iter().map(|t| t.id).filter(|t| Some(*t) != active).collect();
+                for t in background {
+                    self.views.remove(&t);
+                    self.model.set_suspended(t, true);
+                }
+                let ok = ok && self.views.len() == 1;
+                self.smoke_step = 3;
+                let first = self.smoke_first.unwrap_or(0);
+                self.smoke_expect = Some(first);
+                self.show(first);
+                ok
+            }
+            _ => {
+                let suspended = self.model.tabs().iter().filter(|t| t.suspended).count();
+                let ok = self.views.len() == 2 && suspended == 1 && self.model.active_id() == self.smoke_first;
+                if ok {
+                    let first = self.smoke_first.unwrap_or(0);
+                    self.close_tab(first);
+                    println!("SMOKE OK");
+                    *flow = ControlFlow::ExitWithCode(0);
+                    return;
+                }
+                false
+            }
+        };
+        if !ok {
+            eprintln!(
+                "SMOKE FAILED at step {} (tabs={}, views={})",
+                self.smoke_step,
+                self.model.len(),
+                self.views.len()
+            );
+            *flow = ControlFlow::ExitWithCode(1);
         }
     }
 
@@ -512,6 +600,10 @@ pub fn run(opts: Options) -> ! {
         smoke_deadline: Instant::now() + SMOKE_TIMEOUT,
         ui_ready: false,
         first_load_done: false,
+        smoke_step: 0,
+        smoke_expect: None,
+        smoke_first: None,
+        protocol_registered: false,
         #[cfg(target_os = "linux")]
         hardening: crate::linux::Hardening::new(&dir),
     };
