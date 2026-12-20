@@ -1,5 +1,6 @@
 //! Built-in pages served over the `sturm://` scheme: bookmarks and history.
 
+use crate::downloads::{Download, State};
 use crate::store::{Bookmark, HistoryEntry};
 
 /// Escape text for HTML content and attribute values.
@@ -37,6 +38,7 @@ pub fn route(url: &str) -> Option<&'static str> {
     match name.as_str() {
         "history" => Some("history"),
         "bookmarks" => Some("bookmarks"),
+        "downloads" => Some("downloads"),
         _ => None,
     }
 }
@@ -128,6 +130,43 @@ pub fn history_page(entries: &[&HistoryEntry]) -> String {
     shell("履歴", &format!("<ul>{items}</ul>"))
 }
 
+pub fn downloads_page(items: &[&Download]) -> String {
+    if items.is_empty() {
+        return shell(
+            "ダウンロード",
+            "<p class=\"empty\">ダウンロードはまだありません。</p>",
+        );
+    }
+    let running = items.iter().any(|d| d.state == State::Running);
+    let rows: String = items
+        .iter()
+        .map(|d| {
+            let (label, class) = match d.state {
+                State::Running => ("ダウンロード中", "t"),
+                State::Done => ("完了", "t"),
+                State::Failed => ("失敗", "t"),
+            };
+            let name = d.path.file_name().map_or_else(|| d.url.clone(), |n| n.to_string_lossy().into_owned());
+            format!(
+                "<li><span>{}</span><span class=\"u\">{}</span><span class=\"{class}\">{label} · {} UTC</span></li>",
+                escape_html(&name),
+                escape_html(&d.path.to_string_lossy()),
+                format_ts(d.ts)
+            )
+        })
+        .collect();
+    let mut page = shell("ダウンロード", &format!("<ul>{rows}</ul>"));
+    if running {
+        // Refresh while something is still downloading.
+        page = page.replacen(
+            "<head>",
+            "<head><meta http-equiv=\"refresh\" content=\"2\">",
+            1,
+        );
+    }
+    page
+}
+
 pub fn bookmarks_page(bookmarks: &[Bookmark]) -> String {
     if bookmarks.is_empty() {
         return shell(
@@ -161,6 +200,7 @@ mod tests {
             route("https://sturm.localhost/bookmarks?x=1"),
             Some("bookmarks")
         );
+        assert_eq!(route("sturm://downloads"), Some("downloads"));
         assert_eq!(route("sturm://other"), None);
         assert_eq!(route("https://example.com/history"), None);
         assert_eq!(route("about:blank"), None);
@@ -196,6 +236,27 @@ mod tests {
         };
         let page = bookmarks_page(&[b]);
         assert!(!page.contains("href=\"javascript"));
+    }
+
+    #[test]
+    fn downloads_page_escapes_and_refreshes_while_running() {
+        use std::path::PathBuf;
+        let d = Download {
+            id: 1,
+            url: "https://x.example/a".into(),
+            path: PathBuf::from("/d/<b>.zip"),
+            state: State::Running,
+            ts: 0,
+        };
+        let page = downloads_page(&[&d]);
+        assert!(page.contains("&lt;b&gt;.zip"));
+        assert!(page.contains("http-equiv=\"refresh\""));
+        let done = Download {
+            state: State::Done,
+            ..d
+        };
+        assert!(!downloads_page(&[&done]).contains("refresh"));
+        assert!(downloads_page(&[]).contains("ダウンロードはまだありません"));
     }
 
     #[test]

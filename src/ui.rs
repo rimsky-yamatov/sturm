@@ -35,6 +35,8 @@ pub const KEY_COMMANDS: &[&str] = &[
     "prev",
     "back",
     "forward",
+    "find",
+    "downloads",
 ];
 
 /// Shortcut capture script, injected into the chrome and every page.
@@ -52,6 +54,7 @@ pub const SHORTCUT_JS: &str = r#"(() => {
         else if (k === 'd') c = 'bookmark';
         else if (k === 'f') c = 'find';
         else if (k === 'h') c = 'history';
+        else if (k === 'j') c = 'downloads';
         else if (k === 'tab' || k === 'pagedown') c = 'next';
         else if (k === 'pageup') c = 'prev';
       } else if (e.shiftKey && !e.altKey) {
@@ -74,7 +77,7 @@ pub const SHORTCUT_JS: &str = r#"(() => {
 })();"#;
 
 /// JSON state sent to the chrome: tabs, address-bar text and toolbar flags.
-pub fn state_json(model: &TabModel, bookmarked: bool, memory: &str) -> String {
+pub fn state_json(model: &TabModel, bookmarked: bool, memory: &str, downloads: usize) -> String {
     let active = model.active_id();
     let tabs: Vec<String> = model
         .tabs()
@@ -90,17 +93,23 @@ pub fn state_json(model: &TabModel, bookmarked: bool, memory: &str) -> String {
             )
         })
         .collect();
+    let (back, fwd) = model
+        .active()
+        .map_or((false, false), |t| (t.nav.can_back(), t.nav.can_forward()));
     let (url, loading) = match model.active() {
         Some(t) if t.url != "about:blank" => (display_url(&t.url), t.loading),
         Some(t) => (String::new(), t.loading),
         None => (String::new(), false),
     };
     format!(
-        "{{\"tabs\":[{}],\"url\":{},\"bookmarked\":{},\"loading\":{},\"mem\":{}}}",
+        "{{\"tabs\":[{}],\"url\":{},\"bookmarked\":{},\"loading\":{},\"back\":{},\"fwd\":{},\"dl\":{},\"mem\":{}}}",
         tabs.join(","),
         quote(&url),
         bookmarked,
         loading,
+        back,
+        fwd,
+        downloads,
         quote(memory)
     )
 }
@@ -125,21 +134,23 @@ mod tests {
         m.set_loading(a, false);
         let b = m.open("sturm://history", 0);
         m.set_loading(b, false);
-        let j = state_json(&m, true, "123 MB");
+        let j = state_json(&m, true, "123 MB", 2);
         assert!(
             j.starts_with("{\"tabs\":[{\"id\":1,\"title\":\"A \\\"quoted\\\"\",\"active\":false")
         );
         assert!(j.contains("\"url\":\"sturm://history\""));
         assert!(j.contains("\"bookmarked\":true"));
-        assert!(j.ends_with("\"loading\":false,\"mem\":\"123 MB\"}"));
+        assert!(j.ends_with(
+            "\"loading\":false,\"back\":false,\"fwd\":false,\"dl\":2,\"mem\":\"123 MB\"}"
+        ));
     }
 
     #[test]
     fn empty_model_is_valid() {
-        let j = state_json(&TabModel::new(), false, "");
+        let j = state_json(&TabModel::new(), false, "", 0);
         assert_eq!(
             j,
-            "{\"tabs\":[],\"url\":\"\",\"bookmarked\":false,\"loading\":false,\"mem\":\"\"}"
+            "{\"tabs\":[],\"url\":\"\",\"bookmarked\":false,\"loading\":false,\"back\":false,\"fwd\":false,\"dl\":0,\"mem\":\"\"}"
         );
     }
 
@@ -147,7 +158,7 @@ mod tests {
     fn blank_tab_shows_empty_address_bar() {
         let mut m = TabModel::new();
         m.open("about:blank", 0);
-        assert!(state_json(&m, false, "").contains("\"url\":\"\""));
+        assert!(state_json(&m, false, "", 0).contains("\"url\":\"\""));
     }
 
     #[test]
@@ -165,6 +176,22 @@ mod tests {
         assert_eq!(window_title(&m), "Hello - Sturm");
     }
 
+    /// Every command the shortcut script can send must be on the whitelist, otherwise the
+    /// shortcut silently does nothing inside web pages.
+    #[test]
+    fn shortcut_script_only_sends_whitelisted_commands() {
+        let mut found = 0;
+        for part in SHORTCUT_JS.split("c = '").skip(1) {
+            let cmd = part.split('\'').next().unwrap();
+            if cmd == "null" {
+                continue;
+            }
+            assert!(KEY_COMMANDS.contains(&cmd), "{cmd} is not in KEY_COMMANDS");
+            found += 1;
+        }
+        assert!(found >= KEY_COMMANDS.len());
+    }
+
     #[test]
     fn every_shortcut_command_is_whitelisted() {
         for c in [
@@ -179,6 +206,8 @@ mod tests {
             "prev",
             "back",
             "forward",
+            "find",
+            "downloads",
         ] {
             assert!(KEY_COMMANDS.contains(&c));
             assert!(SHORTCUT_JS.contains(&format!("c = '{c}'")), "{c}");
