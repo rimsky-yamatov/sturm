@@ -1,0 +1,31 @@
+[package]
+name = "sturm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Sturm: a very fast, very light web browser built on the OS WebView"
+license = "MIT"
+repository = "https://github.com/rimsky-yamatov/sturm"
+
+[lib]
+name = "sturm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sturm"
+path = "src/main.rs"
+
+[dependencies]
+wry = "0.53"
+tao = "0.34"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+webkit2gtk = "2.0.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
