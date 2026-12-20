@@ -3,7 +3,9 @@
 pub mod blocklist;
 pub mod input;
 pub mod json;
+pub mod memory;
 pub mod pages;
+pub mod session;
 pub mod store;
 pub mod tabs;
 pub mod ui;
