@@ -1,0 +1,32 @@
+# Windows 7 版
+
+**実験的です。この版は、作った環境（Linux）では動作を確認できていません。** ビルドは GitHub Actions の `windows7` ジョブで行い、結果は Actions のログで確認してください。ジョブが失敗しても、他のビルドには影響しません。
+
+## 前提
+
+Windows 7 では、通常の Sturm（Rust の標準ターゲット）は動きません。次の 2 つが必要です。
+
+1. **Windows 7 向けのビルド**: Rust は `x86_64-win7-windows-msvc` と `i686-win7-windows-msvc` を Tier 3 のターゲットとして持っています。nightly と `-Z build-std` が必要で、CI がそれでビルドします（`.github/workflows/ci.yml` の `windows7`）。C ランタイムは静的にリンクするので、Visual C++ の再頒布可能パッケージは要りません。
+2. **WebView2 ランタイム 109**: Windows 7 / 8 / 8.1 に対応した最後の系統です。通常のインストーラーは Windows 7 に入れられないため、Microsoft の WebView2 ダウンロードページから **Fixed Version の 109 系**（x64 または x86）を取得し、展開して使います。
+
+## 手順
+
+1. Windows 7 SP1 に、SHA-2 対応の更新（KB4474419）とサービススタック更新（KB4490628）を入れる。
+2. リリースの `sturm-<版>-windows7-x86_64.zip`（32 ビットなら `i686`）を展開する。
+3. WebView2 の Fixed Version 109 を展開し、`msedgewebview2.exe` があるフォルダの中身を、`sturm.exe` と同じ場所の `webview2` フォルダに置く。
+
+   ```
+   sturm.exe
+   sturm-win7.bat
+   webview2\
+     msedgewebview2.exe
+     ...
+   ```
+4. `sturm-win7.bat` を実行する（`WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` を設定して `sturm.exe` を起動します）。
+
+## 注意
+
+- Windows 7 は Microsoft のサポートが終了していて、WebView2 109 も更新されません。**既知の脆弱性が修正されないまま使うことになります。** 信頼できないサイトを開く用途には向きません。
+- 新しい Web 標準に対応していないサイトが出ます。
+- Windows 7 で動かすには、依存するクレート（`tao`、`wry`、`windows`）が Windows 7 にない API を呼んでいないことが必要です。ビルドが通っても、実行時に失敗する可能性があります。その場合は、ログを添えて issue にしてください。
+- 起動引数の `--test-third-party-cookie-phaseout` は、109 では無視される可能性があります（その場合、サードパーティ Cookie のブロックは効きません）。広告・トラッカーのブロック（`--host-resolver-rules`）は 109 でも使えます。

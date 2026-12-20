@@ -87,3 +87,36 @@ jobs:
           name: sturm-${{ matrix.name }}
           path: target/release/${{ matrix.bin }}
           if-no-files-found: error
+
+  # Experimental: Windows 7 needs the Tier 3 win7 targets, which need nightly and build-std.
+  # It only checks that the build works; Windows 7 itself is not available on CI.
+  windows7:
+    name: Build (windows7-${{ matrix.arch }}, experimental)
+    runs-on: windows-2022
+    continue-on-error: true
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, target: x86_64-win7-windows-msvc }
+          - { arch: i686, target: i686-win7-windows-msvc }
+    env:
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nightly with rust-src
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+      - name: Build
+        run: cargo +nightly build --release -Z build-std=std,panic_abort --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          mkdir out
+          cp "target/${{ matrix.target }}/release/sturm.exe" packaging/windows7/sturm-win7.bat out/
+          cp docs/WINDOWS7.md out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sturm-windows7-${{ matrix.arch }}
+          path: out
+          if-no-files-found: error

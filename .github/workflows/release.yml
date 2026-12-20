@@ -52,8 +52,39 @@ jobs:
           name: ${{ env.ASSET }}
           path: ${{ env.ASSET }}
 
+  # Experimental Windows 7 builds (see docs/WINDOWS7.md). A failure here does not block the release.
+  build-win7:
+    name: Build (windows7-${{ matrix.arch }}, experimental)
+    runs-on: windows-2022
+    continue-on-error: true
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, target: x86_64-win7-windows-msvc }
+          - { arch: i686, target: i686-win7-windows-msvc }
+    env:
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal --component rust-src
+      - run: cargo +nightly build --release -Z build-std=std,panic_abort --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          name="sturm-${GITHUB_REF_NAME}-windows7-${{ matrix.arch }}"
+          mkdir "$name"
+          cp "target/${{ matrix.target }}/release/sturm.exe" packaging/windows7/sturm-win7.bat LICENSE README.md docs/WINDOWS7.md "$name/"
+          7z a "$name.zip" "$name"
+          echo "ASSET=$name.zip" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET }}
+          path: ${{ env.ASSET }}
+
   publish:
-    needs: build
+    needs: [build, build-win7]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
