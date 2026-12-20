@@ -24,7 +24,7 @@ jobs:
           - { name: windows-x86_64, os: windows-2022, bin: sturm.exe }
           - { name: windows-aarch64, os: windows-11-arm, bin: sturm.exe }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install WebKitGTK
         if: runner.os == 'Linux'
         run: |
@@ -67,7 +67,7 @@ jobs:
     env:
       RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install nightly --profile minimal --component rust-src
       - run: cargo +nightly build --release -Z build-std=std,panic_abort --target ${{ matrix.target }}
       - name: Package

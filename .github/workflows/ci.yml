@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install WebKitGTK
         run: |
           sudo apt-get update
@@ -44,7 +44,7 @@ jobs:
           - { name: windows-x86_64, os: windows-2022, bin: sturm.exe }
           - { name: windows-aarch64, os: windows-11-arm, bin: sturm.exe }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install WebKitGTK and Xvfb
         if: runner.os == 'Linux'
@@ -104,7 +104,7 @@ jobs:
     env:
       RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install nightly with rust-src
         run: rustup toolchain install nightly --profile minimal --component rust-src
       - name: Build
