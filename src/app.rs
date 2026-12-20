@@ -16,6 +16,7 @@ use wry::http::Response;
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
 use sturm::blocklist;
+use sturm::downloads::{self, Downloads};
 use sturm::input::{self, HOME_URL};
 use sturm::json::quote;
 use sturm::memory::{self, Sampler};
@@ -50,6 +51,10 @@ enum UserEvent {
     OpenTab(String),
     /// Result of a script run by the smoke test.
     Smoke(String),
+    /// A download began; the file goes to the given path.
+    DownloadStarted(String, PathBuf),
+    /// A download ended (url, path, success).
+    DownloadDone(String, Option<PathBuf>, bool),
 }
 
 type Proxy = EventLoopProxy<UserEvent>;
@@ -96,6 +101,32 @@ fn platform(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
     builder
 }
 
+/// Download handling: files go to the download folder and never overwrite an existing file.
+///
+/// WebKitGTK keeps one download handler per WebContext and the first one registered wins, so on
+/// Linux this is attached to the first WebView (the chrome). WebView2 handles downloads per
+/// WebView, so on Windows it is attached to every tab.
+fn with_downloads<'a>(builder: WebViewBuilder<'a>, proxy: &Proxy) -> WebViewBuilder<'a> {
+    let p_start = proxy.clone();
+    let p_done = proxy.clone();
+    builder
+        .with_download_started_handler(move |url, path| {
+            let dir = downloads::download_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let target = downloads::unique_path(&dir, &name, |p| p.exists());
+            *path = target.clone();
+            let _ = p_start.send_event(UserEvent::DownloadStarted(url, target));
+            true
+        })
+        .with_download_completed_handler(move |url, path, ok| {
+            let _ = p_done.send_event(UserEvent::DownloadDone(url, path, ok));
+        })
+}
+
 #[cfg(not(target_os = "linux"))]
 fn attach(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
     builder.build_as_child(window)
@@ -116,6 +147,7 @@ struct Browser {
     views: HashMap<TabId, WebView>,
     model: TabModel,
     store: Arc<Mutex<Store>>,
+    downloads: Arc<Mutex<Downloads>>,
     proxy: Proxy,
     started: Instant,
     suspend_ms: u64,
@@ -156,6 +188,7 @@ impl Browser {
         let p_load = self.proxy.clone();
         let p_new = Mutex::new(self.proxy.clone());
         let store = Arc::clone(&self.store);
+        let downloads_list = Arc::clone(&self.downloads);
 
         let builder = platform(WebViewBuilder::new_with_web_context(&mut self.ctx))
             .with_bounds(content_rect(&self.window, self.find_open))
@@ -185,6 +218,9 @@ impl Browser {
                 NewWindowResponse::Deny
             });
 
+        #[cfg(not(target_os = "linux"))]
+        let builder = with_downloads(builder, &self.proxy);
+
         // WebKitGTK shares one protocol table per WebContext, so register it only once there;
         // WebView2 needs it on every WebView.
         let builder = if cfg!(target_os = "linux") && self.protocol_registered {
@@ -197,6 +233,9 @@ impl Browser {
                     match pages::route(&uri) {
                         Some("history") => Some(pages::history_page(&s.recent_history(500))),
                         Some("bookmarks") => Some(pages::bookmarks_page(s.bookmarks())),
+                        Some("downloads") => {
+                            Some(pages::downloads_page(&lock(&downloads_list).newest_first()))
+                        }
                         _ => None,
                     }
                 };
@@ -386,7 +425,8 @@ impl Browser {
             .model
             .active()
             .is_some_and(|t| lock(&self.store).is_bookmarked(&t.url));
-        let json = ui::state_json(&self.model, bookmarked, &self.memory_text);
+        let downloading = lock(&self.downloads).active_count();
+        let json = ui::state_json(&self.model, bookmarked, &self.memory_text, downloading);
         let _ = self
             .ui
             .evaluate_script(&format!("window.sturm&&window.sturm.render({json})"));
@@ -499,6 +539,7 @@ impl Browser {
             }
             "history" => self.open_internal("sturm://history"),
             "bookmarks" => self.open_internal("sturm://bookmarks"),
+            "downloads" => self.open_internal("sturm://downloads"),
             "next" => {
                 if let Some(id) = self.model.neighbor(true) {
                     self.show(id);
@@ -535,6 +576,14 @@ impl Browser {
                 }
             }
             UserEvent::Key(k) => self.on_key(&k),
+            UserEvent::DownloadStarted(url, path) => {
+                lock(&self.downloads).start(&url, path, Self::unix_ts());
+                self.push_ui();
+            }
+            UserEvent::DownloadDone(url, path, ok) => {
+                lock(&self.downloads).finish(&url, path, ok);
+                self.push_ui();
+            }
             UserEvent::Smoke(r) => self.smoke_find = Some(r.contains("履歴")),
             UserEvent::OpenTab(url) => {
                 if input::host_of(&url).is_some() {
@@ -552,6 +601,9 @@ impl Browser {
             }
             UserEvent::Load(id, url, done) => {
                 if !url.is_empty() && url != "about:blank" {
+                    if done {
+                        self.model.visit(id, &url);
+                    }
                     self.model.set_url(id, url);
                 }
                 self.model.set_loading(id, !done);
@@ -783,6 +835,8 @@ pub fn run(opts: Options) -> ! {
         // The chrome never navigates away from its own page.
         .with_navigation_handler(|u| u.starts_with("about:") || u.starts_with("data:"))
         .with_devtools(cfg!(debug_assertions));
+    #[cfg(target_os = "linux")]
+    let chrome = with_downloads(chrome, &proxy);
     #[cfg(not(target_os = "linux"))]
     let ui_view = attach(chrome, &window);
     #[cfg(target_os = "linux")]
@@ -803,6 +857,7 @@ pub fn run(opts: Options) -> ! {
         views: HashMap::new(),
         model: TabModel::new(),
         store: Arc::clone(&store),
+        downloads: Arc::new(Mutex::new(Downloads::new())),
         proxy,
         started: Instant::now(),
         suspend_ms: suspend_minutes * 60_000,
