@@ -20,6 +20,12 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bar);color:var(-
 #addr{flex:1;min-width:0;height:30px;padding:0 14px;border:1px solid transparent;border-radius:15px;background:var(--bar);color:var(--fg);font:inherit;font-size:14px;outline:none;user-select:text;-webkit-user-select:text}
 #addr:focus{background:var(--input);border-color:var(--accent)}
 #star.on{color:#f4b400}
+#mem{flex:none;margin:0 4px;font-size:11px;color:var(--muted);white-space:nowrap}
+#find{display:none;align-items:center;gap:4px;height:36px;padding:0 8px;background:var(--bar);border-bottom:1px solid var(--line)}
+body.finding #find{display:flex}
+#fq{width:260px;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:13px;background:var(--input);color:var(--fg);font:inherit;outline:none;user-select:text;-webkit-user-select:text}
+#fq:focus{border-color:var(--accent)}
+.tab.drag{z-index:2;opacity:.85;box-shadow:0 2px 8px rgba(0,0,0,.35)}
 </style></head>
 <body>
 <div id="tabs"></div>
@@ -28,9 +34,16 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bar);color:var(-
   <button class="b" id="fwd" title="進む (Alt+→)">→</button>
   <button class="b" id="reload" title="再読み込み (Ctrl+R)">⟳</button>
   <input id="addr" type="text" spellcheck="false" autocomplete="off" placeholder="Google で検索、または URL を入力">
+  <span id="mem" title="Sturm と WebView 関連プロセスの合計メモリ"></span>
   <button class="b" id="star" title="ブックマーク (Ctrl+D)">☆</button>
   <button class="b txt" id="bm" title="ブックマーク一覧 (Ctrl+Shift+O)">ブックマーク</button>
   <button class="b txt" id="hist" title="履歴 (Ctrl+H)">履歴</button>
+</div>
+<div id="find">
+  <input id="fq" type="text" spellcheck="false" autocomplete="off" placeholder="ページ内を検索">
+  <button class="b" id="fprev" title="前へ (Shift+Enter)">↑</button>
+  <button class="b" id="fnext" title="次へ (Enter)">↓</button>
+  <button class="b" id="fclose" title="閉じる (Esc)">✕</button>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -52,9 +65,10 @@ function render(s) {
     x.textContent = '×';
     x.title = 'タブを閉じる (Ctrl+W)';
     x.addEventListener('click', (e) => { e.stopPropagation(); send('close|' + t.id); });
+    el.dataset.id = t.id;
     el.addEventListener('mousedown', (e) => {
       if (e.button === 1) { e.preventDefault(); send('close|' + t.id); }
-      else if (e.button === 0) send('select|' + t.id);
+      else if (e.button === 0 && !e.target.closest('.x')) { send('select|' + t.id); startDrag(e, t.id); }
     });
     el.append(title, x);
     root.appendChild(el);
@@ -67,7 +81,38 @@ function render(s) {
   $('star').textContent = s.bookmarked ? '★' : '☆';
   $('star').classList.toggle('on', s.bookmarked);
   $('reload').textContent = s.loading ? '✕' : '⟳';
+  $('mem').textContent = s.mem ? 'メモリ ' + s.mem : '';
 }
+
+// Drag a tab sideways to reorder; positions are measured once when the drag starts.
+let drag = null;
+function startDrag(e, id) {
+  const rects = [...document.querySelectorAll('.tab')].map((x) => {
+    const r = x.getBoundingClientRect();
+    return { id: +x.dataset.id, mid: r.left + r.width / 2 };
+  });
+  drag = { id, startX: e.clientX, rects, me: rects.find((r) => r.id === id), moved: false, index: 0 };
+}
+document.addEventListener('mousemove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.startX;
+  if (!drag.moved && Math.abs(dx) < 6) return;
+  drag.moved = true;
+  const el = document.querySelector('.tab[data-id="' + drag.id + '"]');
+  if (el) { el.classList.add('drag'); el.style.transform = 'translateX(' + dx + 'px)'; }
+  const pos = drag.me.mid + dx;
+  drag.index = drag.rects.filter((r) => r.id !== drag.id && r.mid < pos).length;
+});
+function endDrag(commit) {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  const el = document.querySelector('.tab[data-id="' + d.id + '"]');
+  if (el) { el.classList.remove('drag'); el.style.transform = ''; }
+  if (commit && d.moved) send('move|' + d.id + '|' + d.index);
+}
+document.addEventListener('mouseup', () => endDrag(true));
+window.addEventListener('blur', () => endDrag(false));
 $('addr').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { send('nav|' + $('addr').value); $('addr').blur(); }
   else if (e.key === 'Escape') { $('addr').value = state.url; $('addr').blur(); }
@@ -79,9 +124,22 @@ $('reload').addEventListener('click', () => send('reload'));
 $('star').addEventListener('click', () => send('bookmark'));
 $('bm').addEventListener('click', () => send('bookmarks'));
 $('hist').addEventListener('click', () => send('history'));
+const fq = () => $('fq').value;
+$('fq').addEventListener('input', () => send('find|' + fq()));
+$('fq').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { send((e.shiftKey ? 'findprev|' : 'findnext|') + fq()); e.preventDefault(); }
+  else if (e.key === 'Escape') { send('findclose'); e.preventDefault(); }
+});
+$('fnext').addEventListener('click', () => send('findnext|' + fq()));
+$('fprev').addEventListener('click', () => send('findprev|' + fq()));
+$('fclose').addEventListener('click', () => send('findclose'));
 window.sturm = {
   render,
   focusAddr() { $('addr').focus(); $('addr').select(); },
+  showFind(on) {
+    document.body.classList.toggle('finding', on);
+    if (on) { $('fq').focus(); $('fq').select(); }
+  },
 };
 send('ready');
 </script>
