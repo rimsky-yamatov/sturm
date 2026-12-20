@@ -6,3 +6,4 @@ pub mod json;
 pub mod pages;
 pub mod store;
 pub mod tabs;
+pub mod ui;

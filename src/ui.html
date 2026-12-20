@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
+<style>
+:root{--bar:#f1f3f4;--tab:#e3e5e8;--tabon:#fff;--fg:#202124;--muted:#5f6368;--line:#d0d3d6;--input:#fff;--accent:#1a73e8}
+@media (prefers-color-scheme:dark){:root{--bar:#202124;--tab:#2b2c2f;--tabon:#3c4043;--fg:#e8eaed;--muted:#9aa0a6;--line:#3c4043;--input:#303134;--accent:#8ab4f8}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bar);color:var(--fg);font:13px system-ui,-apple-system,"Segoe UI","Noto Sans JP","Yu Gothic UI",sans-serif;user-select:none;-webkit-user-select:none}
+#tabs{display:flex;align-items:flex-end;gap:2px;height:36px;padding:6px 6px 0}
+.tab{position:relative;display:flex;align-items:center;gap:6px;min-width:60px;max-width:220px;flex:1 1 180px;height:30px;padding:0 6px 0 10px;background:var(--tab);border-radius:8px 8px 0 0;cursor:default;overflow:hidden}
+.tab.on{background:var(--tabon)}
+.tab.sus .t{opacity:.55}
+.t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.x{width:18px;height:18px;border:0;border-radius:9px;background:transparent;color:var(--muted);font-size:13px;line-height:18px;padding:0;cursor:pointer}
+.x:hover{background:rgba(128,128,128,.3)}
+#new{flex:none;width:28px;height:28px;margin:0 0 1px 2px;border:0;border-radius:14px;background:transparent;color:var(--fg);font-size:18px;cursor:pointer}
+#new:hover,.b:hover{background:rgba(128,128,128,.25)}
+#bar{display:flex;align-items:center;gap:4px;height:40px;padding:0 8px;background:var(--tabon);border-bottom:1px solid var(--line)}
+.b{flex:none;min-width:30px;height:30px;padding:0 6px;border:0;border-radius:15px;background:transparent;color:var(--fg);font-size:15px;cursor:pointer}
+.b.txt{font-size:12px;border-radius:8px}
+#addr{flex:1;min-width:0;height:30px;padding:0 14px;border:1px solid transparent;border-radius:15px;background:var(--bar);color:var(--fg);font:inherit;font-size:14px;outline:none;user-select:text;-webkit-user-select:text}
+#addr:focus{background:var(--input);border-color:var(--accent)}
+#star.on{color:#f4b400}
+</style></head>
+<body>
+<div id="tabs"></div>
+<div id="bar">
+  <button class="b" id="back" title="戻る (Alt+←)">←</button>
+  <button class="b" id="fwd" title="進む (Alt+→)">→</button>
+  <button class="b" id="reload" title="再読み込み (Ctrl+R)">⟳</button>
+  <input id="addr" type="text" spellcheck="false" autocomplete="off" placeholder="Google で検索、または URL を入力">
+  <button class="b" id="star" title="ブックマーク (Ctrl+D)">☆</button>
+  <button class="b txt" id="bm" title="ブックマーク一覧 (Ctrl+Shift+O)">ブックマーク</button>
+  <button class="b txt" id="hist" title="履歴 (Ctrl+H)">履歴</button>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const send = (m) => window.ipc.postMessage(m);
+let state = { tabs: [], url: '', bookmarked: false, loading: false };
+function render(s) {
+  state = s;
+  const root = $('tabs');
+  root.textContent = '';
+  for (const t of s.tabs) {
+    const el = document.createElement('div');
+    el.className = 'tab' + (t.active ? ' on' : '') + (t.suspended ? ' sus' : '');
+    el.title = t.title;
+    const title = document.createElement('span');
+    title.className = 't';
+    title.textContent = (t.loading ? '… ' : '') + t.title;
+    const x = document.createElement('button');
+    x.className = 'x';
+    x.textContent = '×';
+    x.title = 'タブを閉じる (Ctrl+W)';
+    x.addEventListener('click', (e) => { e.stopPropagation(); send('close|' + t.id); });
+    el.addEventListener('mousedown', (e) => {
+      if (e.button === 1) { e.preventDefault(); send('close|' + t.id); }
+      else if (e.button === 0) send('select|' + t.id);
+    });
+    el.append(title, x);
+    root.appendChild(el);
+  }
+  const plus = document.createElement('button');
+  plus.id = 'new'; plus.textContent = '+'; plus.title = '新しいタブ (Ctrl+T)';
+  plus.addEventListener('click', () => send('new'));
+  root.appendChild(plus);
+  if (document.activeElement !== $('addr')) $('addr').value = s.url;
+  $('star').textContent = s.bookmarked ? '★' : '☆';
+  $('star').classList.toggle('on', s.bookmarked);
+  $('reload').textContent = s.loading ? '✕' : '⟳';
+}
+$('addr').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { send('nav|' + $('addr').value); $('addr').blur(); }
+  else if (e.key === 'Escape') { $('addr').value = state.url; $('addr').blur(); }
+});
+$('addr').addEventListener('focus', () => $('addr').select());
+$('back').addEventListener('click', () => send('back'));
+$('fwd').addEventListener('click', () => send('forward'));
+$('reload').addEventListener('click', () => send('reload'));
+$('star').addEventListener('click', () => send('bookmark'));
+$('bm').addEventListener('click', () => send('bookmarks'));
+$('hist').addEventListener('click', () => send('history'));
+window.sturm = {
+  render,
+  focusAddr() { $('addr').focus(); $('addr').select(); },
+};
+send('ready');
+</script>
+</body></html>
