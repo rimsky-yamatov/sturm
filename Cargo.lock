@@ -1897,6 +1897,7 @@ dependencies = [
  "gtk",
  "tao",
  "webkit2gtk",
+ "webkit2gtk-sys",
  "wry",
 ]
 
