@@ -5,6 +5,7 @@
 - リリースビルドの実行ファイルは約 1 MB（Linux x86_64、strip 済み）
 - 起動ページと新しいタブは Google、検索エンジンも Google
 - 対応 OS: Windows（x86_64 / aarch64）、Linux（x86_64 / aarch64）。macOS は対象外
+- Windows 7（x86_64 / i686）向けの実験的なビルドもあります → [docs/WINDOWS7.md](docs/WINDOWS7.md)
 
 ## 機能
 
@@ -23,9 +24,10 @@
 | アドレスバーに入力したホスト名は https で開く（ローカルは http） | ✅ |
 | サードパーティ Cookie の既定ブロック | Linux: ✅。Windows: Chromium のスイッチで有効化（Windows 実機では未確認） |
 | ダークモード（OS の設定に追従） | ✅ |
-| ダウンロード | WebView の既定動作（専用の管理画面はなし） |
+| ダウンロード（ダウンロードフォルダへ保存、同名ファイルは上書きせず `名前 (1)` にする、一覧は `sturm://downloads`） | ✅ |
+| 戻る・進むボタンの無効表示（そのページから戻れない・進めないときは薄く表示） | ✅（表示のみの目安で、ボタンは常に押せます） |
 
-まだ作っていないもの: 戻る・進むボタンの無効表示、ダウンロードの管理画面、画像の遅延読み込み（効果を確実にできないため見送り）。
+まだ作っていないもの: 画像の遅延読み込み（読み込みが始まった後では効果を確実にできないため見送り）、ダウンロードの一時停止・再開・フォルダを開く操作。
 
 ### ショートカット
 
@@ -38,7 +40,7 @@
 | Alt+← / Alt+→ | 戻る / 進む |
 | Ctrl+D | ブックマークの追加・削除 |
 | Ctrl+F | ページ内検索（Esc で閉じる） |
-| Ctrl+H / Ctrl+Shift+O | 履歴 / ブックマーク一覧 |
+| Ctrl+H / Ctrl+Shift+O / Ctrl+J | 履歴 / ブックマーク一覧 / ダウンロード一覧 |
 
 ## 使い方
 
@@ -91,8 +93,9 @@ GitHub Actions（`.github/workflows/ci.yml`）が、すべての push と pull r
 | Linux x86_64 / aarch64 | ビルド、ユニットテスト、仮想ディスプレイでのスモークテスト |
 | Windows x86_64 / aarch64 | ビルド、ユニットテスト、スモークテスト |
 | Linux | `cargo fmt --check`、`cargo clippy -D warnings` |
+| Windows 7（実験的） | nightly + `build-std` で `x86_64-win7-windows-msvc` と `i686-win7-windows-msvc` をビルド |
 
-`v*` のタグを push すると、4 つのターゲットの zip を GitHub Release に添付します（`release.yml`）。
+`v*` のタグを push すると、4 つのターゲットの zip を GitHub Release に添付します（`release.yml`）。Windows 7 向け（x86_64 / i686）は実験的で、`windows7` ジョブが失敗してもリリースは止まりません。
 
 ## 設計
 
