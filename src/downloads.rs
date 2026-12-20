@@ -59,6 +59,15 @@ impl Downloads {
         }
     }
 
+    pub fn get(&self, id: u32) -> Option<&Download> {
+        self.items.iter().find(|d| d.id == id)
+    }
+
+    /// Remove finished and failed downloads from the list (the files stay on disk).
+    pub fn clear_finished(&mut self) {
+        self.items.retain(|d| d.state == State::Running);
+    }
+
     pub fn active_count(&self) -> usize {
         self.items
             .iter()
@@ -159,6 +168,19 @@ mod tests {
             unique_path(Path::new("/d"), ".hidden", |p| p == Path::new("/d/hidden")),
             PathBuf::from("/d/hidden (1)")
         );
+    }
+
+    #[test]
+    fn clear_keeps_running_downloads() {
+        let mut d = Downloads::new();
+        let a = d.start("https://x.example/a", PathBuf::from("/d/a"), 1);
+        let b = d.start("https://x.example/b", PathBuf::from("/d/b"), 2);
+        d.finish("https://x.example/a", None, true);
+        assert!(d.get(a).is_some());
+        d.clear_finished();
+        assert!(d.get(a).is_none());
+        assert!(d.get(b).is_some());
+        assert_eq!(d.active_count(), 1);
     }
 
     #[test]

@@ -43,6 +43,50 @@ pub fn route(url: &str) -> Option<&'static str> {
     }
 }
 
+/// An action requested by the downloads page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Show the folder that holds a finished download.
+    OpenFolder(u32),
+    /// Empty the list of finished downloads.
+    ClearDownloads,
+}
+
+/// Parse `sturm://downloads/open?id=3&t=TOKEN` (or the Windows `http://sturm.localhost/...` form).
+/// The token is random per run and only appears inside the downloads page, so other web pages
+/// cannot trigger actions by requesting these URLs.
+pub fn parse_action(url: &str, token: &str) -> Option<Action> {
+    let rest = url.split_once("://")?.1;
+    let (path, query) = rest.split_once('?')?;
+    let mut segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if segs
+        .first()
+        .is_some_and(|s| s.eq_ignore_ascii_case("sturm.localhost"))
+    {
+        segs.remove(0);
+    }
+    if segs.len() != 2 || !segs[0].eq_ignore_ascii_case("downloads") {
+        return None;
+    }
+    let mut id = None;
+    let mut ok = false;
+    for kv in query.split('&') {
+        match kv.split_once('=') {
+            Some(("id", v)) => id = v.parse().ok(),
+            Some(("t", v)) => ok = !token.is_empty() && v == token,
+            _ => {}
+        }
+    }
+    if !ok {
+        return None;
+    }
+    match segs[1] {
+        "open" => id.map(Action::OpenFolder),
+        "clear" => Some(Action::ClearDownloads),
+        _ => None,
+    }
+}
+
 /// URL for a built-in page, as the address bar shows it.
 pub fn display_url(url: &str) -> String {
     match route(url) {
@@ -59,6 +103,7 @@ body{margin:0;padding:24px 32px;background:var(--bg);color:var(--fg);font:15px/1
 h1{font-size:20px;margin:0 0 16px}
 ul{list-style:none;margin:0;padding:0;max-width:900px}
 li{padding:8px 0;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:baseline}
+button{font:inherit;font-size:12px;padding:2px 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);cursor:pointer}
 a{color:var(--link);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 a:hover{text-decoration:underline}
 .u{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
@@ -130,7 +175,7 @@ pub fn history_page(entries: &[&HistoryEntry]) -> String {
     shell("履歴", &format!("<ul>{items}</ul>"))
 }
 
-pub fn downloads_page(items: &[&Download]) -> String {
+pub fn downloads_page(items: &[&Download], token: &str) -> String {
     if items.is_empty() {
         return shell(
             "ダウンロード",
@@ -147,15 +192,29 @@ pub fn downloads_page(items: &[&Download]) -> String {
                 State::Failed => ("失敗", "t"),
             };
             let name = d.path.file_name().map_or_else(|| d.url.clone(), |n| n.to_string_lossy().into_owned());
+            let open = if d.state == State::Done {
+                format!("<button onclick=\"act('open',{})\">フォルダを開く</button>", d.id)
+            } else {
+                String::new()
+            };
             format!(
-                "<li><span>{}</span><span class=\"u\">{}</span><span class=\"{class}\">{label} · {} UTC</span></li>",
+                "<li><span>{}</span><span class=\"u\">{}</span><span class=\"{class}\">{label} · {} UTC</span>{open}</li>",
                 escape_html(&name),
                 escape_html(&d.path.to_string_lossy()),
                 format_ts(d.ts)
             )
         })
         .collect();
-    let mut page = shell("ダウンロード", &format!("<ul>{rows}</ul>"));
+    let clear = if items.iter().any(|d| d.state != State::Running) {
+        "<p><button onclick=\"act('clear',0)\">完了した項目を一覧から消す</button></p>"
+    } else {
+        ""
+    };
+    let script = format!(
+        "<script>const T={};const base=location.href.replace(/[?#].*$/,'').replace(/\\/+$/,'');function act(k,id){{fetch(base+'/'+k+'?id='+id+'&t='+encodeURIComponent(T)).then(()=>{{if(k==='clear')location.reload()}}).catch(()=>{{}})}}</script>",
+        crate::json::quote(token)
+    );
+    let mut page = shell("ダウンロード", &format!("{clear}<ul>{rows}</ul>{script}"));
     if running {
         // Refresh while something is still downloading.
         page = page.replacen(
@@ -248,15 +307,50 @@ mod tests {
             state: State::Running,
             ts: 0,
         };
-        let page = downloads_page(&[&d]);
+        let page = downloads_page(&[&d], "tok");
         assert!(page.contains("&lt;b&gt;.zip"));
         assert!(page.contains("http-equiv=\"refresh\""));
         let done = Download {
             state: State::Done,
             ..d
         };
-        assert!(!downloads_page(&[&done]).contains("refresh"));
-        assert!(downloads_page(&[]).contains("ダウンロードはまだありません"));
+        assert!(!downloads_page(&[&done], "tok").contains("refresh"));
+        assert!(downloads_page(&[&done], "tok").contains("フォルダを開く"));
+        assert!(downloads_page(&[&done], "a</script>").contains("\\u003c/script>"));
+        assert!(downloads_page(&[], "t").contains("ダウンロードはまだありません"));
+    }
+
+    #[test]
+    fn actions_need_the_token_and_the_exact_path() {
+        let t = "abc123";
+        assert_eq!(
+            parse_action("sturm://downloads/open?id=3&t=abc123", t),
+            Some(Action::OpenFolder(3))
+        );
+        assert_eq!(
+            parse_action("sturm://downloads/clear?t=abc123", t),
+            Some(Action::ClearDownloads)
+        );
+        assert_eq!(
+            parse_action("http://sturm.localhost/downloads/open?id=7&t=abc123", t),
+            Some(Action::OpenFolder(7))
+        );
+        assert_eq!(parse_action("sturm://downloads/open?id=3&t=wrong", t), None);
+        assert_eq!(parse_action("sturm://downloads/open?id=3", t), None);
+        assert_eq!(
+            parse_action("sturm://downloads/open?id=x&t=abc123", t),
+            None
+        );
+        assert_eq!(
+            parse_action("sturm://downloads/other?id=3&t=abc123", t),
+            None
+        );
+        assert_eq!(parse_action("sturm://history/open?id=3&t=abc123", t), None);
+        assert_eq!(
+            parse_action("https://evil.example/downloads/open?id=3&t=abc123", t),
+            None
+        );
+        assert_eq!(parse_action("sturm://downloads/open?id=3&t=", ""), None);
     }
 
     #[test]
