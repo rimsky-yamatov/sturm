@@ -96,6 +96,33 @@ impl TabModel {
         id
     }
 
+    /// Add a tab at the end without activating it. It starts suspended: its page is
+    /// loaded only when the tab is first shown (used by session restore).
+    pub fn restore(&mut self, url: &str, title: &str) -> TabId {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.tabs.push(Tab {
+            id,
+            url: url.to_string(),
+            title: title.to_string(),
+            loading: false,
+            suspended: true,
+            last_active_ms: 0,
+        });
+        id
+    }
+
+    /// Move a tab so that it ends up at index `to` (clamped). Returns false if the tab is unknown.
+    pub fn move_tab(&mut self, id: TabId, to: usize) -> bool {
+        let Some(from) = self.index_of(id) else {
+            return false;
+        };
+        let tab = self.tabs.remove(from);
+        let to = to.min(self.tabs.len());
+        self.tabs.insert(to, tab);
+        true
+    }
+
     /// Close a tab. Returns the tab that became active, if the active one was closed.
     pub fn close(&mut self, id: TabId) -> Option<TabId> {
         let idx = self.index_of(id)?;
@@ -251,6 +278,36 @@ mod tests {
         assert_eq!(m.get(a).unwrap().display_title(), "Hello");
         let b = m.open("about:blank", 0);
         assert_eq!(m.get(b).unwrap().display_title(), "新しいタブ");
+    }
+
+    #[test]
+    fn move_tab_reorders_and_clamps() {
+        let mut m = TabModel::new();
+        let a = m.open("a", 0);
+        let b = m.open("b", 0);
+        let c = m.open("c", 0);
+        let order = |m: &TabModel| m.tabs().iter().map(|t| t.id).collect::<Vec<_>>();
+        assert!(m.move_tab(c, 0));
+        assert_eq!(order(&m), vec![c, a, b]);
+        assert!(m.move_tab(c, 99));
+        assert_eq!(order(&m), vec![a, b, c]);
+        assert!(m.move_tab(a, 1));
+        assert_eq!(order(&m), vec![b, a, c]);
+        assert!(!m.move_tab(42, 0));
+        assert_eq!(m.active_id(), Some(c));
+    }
+
+    #[test]
+    fn restored_tabs_are_suspended_and_inactive() {
+        let mut m = TabModel::new();
+        let a = m.restore("https://a.example/", "A");
+        let b = m.restore("https://b.example/", "B");
+        assert_eq!(m.active_id(), None);
+        assert!(m.get(a).unwrap().suspended && !m.get(a).unwrap().loading);
+        assert_eq!(m.get(b).unwrap().title, "B");
+        assert_eq!(m.len(), 2);
+        let c = m.open("https://c.example/", 5);
+        assert_eq!(m.tabs().last().unwrap().id, c);
     }
 
     #[test]
