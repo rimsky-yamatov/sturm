@@ -90,6 +90,25 @@ pub fn webkit_rules_json() -> String {
     format!("[{}]", rules.join(","))
 }
 
+/// Chromium `--host-resolver-rules` value that makes every blocked host (and its subdomains)
+/// unresolvable. WebView2 is Chromium, so this blocks at the network layer on Windows.
+pub fn host_resolver_rules() -> String {
+    BLOCKED_HOSTS
+        .iter()
+        .flat_map(|h| [format!("MAP {h} ~NOTFOUND"), format!("MAP *.{h} ~NOTFOUND")])
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Browser arguments for WebView2. Passing arguments replaces wry's defaults, so the default
+/// feature switches are repeated here.
+pub fn chromium_args() -> String {
+    format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --test-third-party-cookie-phaseout --host-resolver-rules=\"{}\"",
+        host_resolver_rules()
+    )
+}
+
 /// JavaScript injected at document start in every frame. Best-effort blocking of
 /// requests started from script (fetch, XHR, beacons, dynamically added elements).
 pub fn shim_js() -> String {
@@ -178,6 +197,18 @@ mod tests {
             );
             assert_eq!(*h, h.to_ascii_lowercase());
         }
+    }
+
+    #[test]
+    fn chromium_rules_cover_hosts_and_subdomains() {
+        let r = host_resolver_rules();
+        assert!(r.starts_with("MAP doubleclick.net ~NOTFOUND, MAP *.doubleclick.net ~NOTFOUND, "));
+        assert_eq!(r.matches("~NOTFOUND").count(), BLOCKED_HOSTS.len() * 2);
+        assert!(!r.contains('"'));
+        let a = chromium_args();
+        assert!(a.contains("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"));
+        assert!(a.contains("--test-third-party-cookie-phaseout"));
+        assert!(a.ends_with('"') && a.contains("--host-resolver-rules=\"MAP "));
     }
 
     #[test]

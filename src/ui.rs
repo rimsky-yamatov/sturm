@@ -10,6 +10,18 @@ pub const CHROME_HTML: &str = include_str!("ui.html");
 /// Height of the chrome in logical pixels (tab strip 36 + toolbar 40).
 pub const CHROME_HEIGHT: u32 = 76;
 
+/// Extra height of the find-in-page bar.
+pub const FIND_BAR_HEIGHT: u32 = 36;
+
+/// Height of the chrome, with or without the find bar.
+pub fn chrome_height(find_open: bool) -> u32 {
+    if find_open {
+        CHROME_HEIGHT + FIND_BAR_HEIGHT
+    } else {
+        CHROME_HEIGHT
+    }
+}
+
 /// Commands that a web page is allowed to send to the browser (keyboard shortcuts only).
 pub const KEY_COMMANDS: &[&str] = &[
     "new",
@@ -38,6 +50,7 @@ pub const SHORTCUT_JS: &str = r#"(() => {
         else if (k === 'l') c = 'focus';
         else if (k === 'r') c = 'reload';
         else if (k === 'd') c = 'bookmark';
+        else if (k === 'f') c = 'find';
         else if (k === 'h') c = 'history';
         else if (k === 'tab' || k === 'pagedown') c = 'next';
         else if (k === 'pageup') c = 'prev';
@@ -61,7 +74,7 @@ pub const SHORTCUT_JS: &str = r#"(() => {
 })();"#;
 
 /// JSON state sent to the chrome: tabs, address-bar text and toolbar flags.
-pub fn state_json(model: &TabModel, bookmarked: bool) -> String {
+pub fn state_json(model: &TabModel, bookmarked: bool, memory: &str) -> String {
     let active = model.active_id();
     let tabs: Vec<String> = model
         .tabs()
@@ -83,11 +96,12 @@ pub fn state_json(model: &TabModel, bookmarked: bool) -> String {
         None => (String::new(), false),
     };
     format!(
-        "{{\"tabs\":[{}],\"url\":{},\"bookmarked\":{},\"loading\":{}}}",
+        "{{\"tabs\":[{}],\"url\":{},\"bookmarked\":{},\"loading\":{},\"mem\":{}}}",
         tabs.join(","),
         quote(&url),
         bookmarked,
-        loading
+        loading,
+        quote(memory)
     )
 }
 
@@ -111,21 +125,21 @@ mod tests {
         m.set_loading(a, false);
         let b = m.open("sturm://history", 0);
         m.set_loading(b, false);
-        let j = state_json(&m, true);
+        let j = state_json(&m, true, "123 MB");
         assert!(
             j.starts_with("{\"tabs\":[{\"id\":1,\"title\":\"A \\\"quoted\\\"\",\"active\":false")
         );
         assert!(j.contains("\"url\":\"sturm://history\""));
         assert!(j.contains("\"bookmarked\":true"));
-        assert!(j.ends_with("\"loading\":false}"));
+        assert!(j.ends_with("\"loading\":false,\"mem\":\"123 MB\"}"));
     }
 
     #[test]
     fn empty_model_is_valid() {
-        let j = state_json(&TabModel::new(), false);
+        let j = state_json(&TabModel::new(), false, "");
         assert_eq!(
             j,
-            "{\"tabs\":[],\"url\":\"\",\"bookmarked\":false,\"loading\":false}"
+            "{\"tabs\":[],\"url\":\"\",\"bookmarked\":false,\"loading\":false,\"mem\":\"\"}"
         );
     }
 
@@ -133,7 +147,13 @@ mod tests {
     fn blank_tab_shows_empty_address_bar() {
         let mut m = TabModel::new();
         m.open("about:blank", 0);
-        assert!(state_json(&m, false).contains("\"url\":\"\""));
+        assert!(state_json(&m, false, "").contains("\"url\":\"\""));
+    }
+
+    #[test]
+    fn find_bar_adds_height() {
+        assert_eq!(chrome_height(false), CHROME_HEIGHT);
+        assert_eq!(chrome_height(true), CHROME_HEIGHT + FIND_BAR_HEIGHT);
     }
 
     #[test]
