@@ -57,6 +57,6 @@ chrome と各ページの WebView は、IPC とコールバックを `UserEvent`
 ## 速さのための選択
 
 - リリースビルド: `opt-level=3`、fat LTO、`codegen-units=1`、`panic=abort`、strip
-- 全タブで 1 つの WebContext を共有（Linux では Web プロセスとネットワークプロセスを共有）
+- 全タブで 1 つの WebContext を共有（Cookie や接続などの状態を共有し、タブごとに環境を作らない）
 - 起動直後に、よく開くホストの DNS を別スレッドで解決
 - UI は 1 枚の HTML で、フレームワークなし
