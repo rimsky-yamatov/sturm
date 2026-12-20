@@ -20,6 +20,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bar);color:var(-
 #addr{flex:1;min-width:0;height:30px;padding:0 14px;border:1px solid transparent;border-radius:15px;background:var(--bar);color:var(--fg);font:inherit;font-size:14px;outline:none;user-select:text;-webkit-user-select:text}
 #addr:focus{background:var(--input);border-color:var(--accent)}
 #star.on{color:#f4b400}
+.b.dim{opacity:.35}
 #mem{flex:none;margin:0 4px;font-size:11px;color:var(--muted);white-space:nowrap}
 #find{display:none;align-items:center;gap:4px;height:36px;padding:0 8px;background:var(--bar);border-bottom:1px solid var(--line)}
 body.finding #find{display:flex}
@@ -38,6 +39,7 @@ body.finding #find{display:flex}
   <button class="b" id="star" title="ブックマーク (Ctrl+D)">☆</button>
   <button class="b txt" id="bm" title="ブックマーク一覧 (Ctrl+Shift+O)">ブックマーク</button>
   <button class="b txt" id="hist" title="履歴 (Ctrl+H)">履歴</button>
+  <button class="b txt" id="dl" title="ダウンロード (Ctrl+J)">ダウンロード</button>
 </div>
 <div id="find">
   <input id="fq" type="text" spellcheck="false" autocomplete="off" placeholder="ページ内を検索">
@@ -82,6 +84,9 @@ function render(s) {
   $('star').classList.toggle('on', s.bookmarked);
   $('reload').textContent = s.loading ? '✕' : '⟳';
   $('mem').textContent = s.mem ? 'メモリ ' + s.mem : '';
+  $('back').classList.toggle('dim', !s.back);
+  $('fwd').classList.toggle('dim', !s.fwd);
+  $('dl').textContent = s.dl ? 'ダウンロード (' + s.dl + ')' : 'ダウンロード';
 }
 
 // Drag a tab sideways to reorder; positions are measured once when the drag starts.
@@ -124,6 +129,7 @@ $('reload').addEventListener('click', () => send('reload'));
 $('star').addEventListener('click', () => send('bookmark'));
 $('bm').addEventListener('click', () => send('bookmarks'));
 $('hist').addEventListener('click', () => send('history'));
+$('dl').addEventListener('click', () => send('downloads'));
 const fq = () => $('fq').value;
 $('fq').addEventListener('input', () => send('find|' + fq()));
 $('fq').addEventListener('keydown', (e) => {
