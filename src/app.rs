@@ -17,13 +17,16 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 
 use sturm::blocklist;
 use sturm::input::{self, HOME_URL};
+use sturm::json::quote;
+use sturm::memory::{self, Sampler};
 use sturm::pages;
+use sturm::session;
 use sturm::store::{self, Store};
 use sturm::tabs::{TabId, TabModel};
-use sturm::ui::{self, CHROME_HEIGHT};
+use sturm::ui;
 
-/// How often background work (tab suspension) is checked.
-const TICK: Duration = Duration::from_secs(30);
+/// How often background work (tab suspension, memory label) runs.
+const TICK: Duration = Duration::from_secs(10);
 const DEFAULT_SUSPEND_MINUTES: u64 = 15;
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -45,6 +48,8 @@ enum UserEvent {
     /// Page load started (`false`) or finished (`true`) with the current URL.
     Load(TabId, String, bool),
     OpenTab(String),
+    /// Result of a script run by the smoke test.
+    Smoke(String),
 }
 
 type Proxy = EventLoopProxy<UserEvent>;
@@ -61,20 +66,34 @@ fn logical_size(window: &Window) -> (u32, u32) {
     )
 }
 
-fn chrome_rect(window: &Window) -> Rect {
+fn chrome_rect(window: &Window, find_open: bool) -> Rect {
     let (w, _) = logical_size(window);
     Rect {
         position: LogicalPosition::new(0, 0).into(),
-        size: LogicalSize::new(w, CHROME_HEIGHT).into(),
+        size: LogicalSize::new(w, ui::chrome_height(find_open)).into(),
     }
 }
 
-fn content_rect(window: &Window) -> Rect {
+fn content_rect(window: &Window, find_open: bool) -> Rect {
     let (w, h) = logical_size(window);
+    let top = ui::chrome_height(find_open);
     Rect {
-        position: LogicalPosition::new(0, CHROME_HEIGHT).into(),
-        size: LogicalSize::new(w, h.saturating_sub(CHROME_HEIGHT).max(1)).into(),
+        position: LogicalPosition::new(0, top).into(),
+        size: LogicalSize::new(w, h.saturating_sub(top).max(1)).into(),
     }
+}
+
+/// Windows: WebView2 is Chromium, so the block list is applied as host-resolver rules (network
+/// layer) and third-party cookies are switched off. Every WebView must use the same arguments.
+#[cfg(windows)]
+fn platform(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    use wry::WebViewBuilderExtWindows;
+    builder.with_additional_browser_args(blocklist::chromium_args())
+}
+
+#[cfg(not(windows))]
+fn platform(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    builder
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -108,6 +127,12 @@ struct Browser {
     smoke_expect: Option<TabId>,
     smoke_first: Option<TabId>,
     protocol_registered: bool,
+    smoke_find: Option<bool>,
+    data_dir: PathBuf,
+    find_open: bool,
+    sampler: Sampler,
+    memory_text: String,
+    last_session: String,
     #[cfg(target_os = "linux")]
     hardening: crate::linux::Hardening,
 }
@@ -132,8 +157,8 @@ impl Browser {
         let p_new = Mutex::new(self.proxy.clone());
         let store = Arc::clone(&self.store);
 
-        let builder = WebViewBuilder::new_with_web_context(&mut self.ctx)
-            .with_bounds(content_rect(&self.window))
+        let builder = platform(WebViewBuilder::new_with_web_context(&mut self.ctx))
+            .with_bounds(content_rect(&self.window, self.find_open))
             .with_visible(false)
             .with_url(url)
             .with_devtools(cfg!(debug_assertions))
@@ -224,7 +249,7 @@ impl Browser {
             self.model.set_loading(id, true);
             self.make_content(id, &url);
         }
-        let rect = content_rect(&self.window);
+        let rect = content_rect(&self.window, self.find_open);
         for (vid, v) in &self.views {
             let on = *vid == id;
             let _ = v.set_visible(on);
@@ -237,6 +262,7 @@ impl Browser {
         }
         self.push_ui();
         self.sync_title();
+        self.save_session();
     }
 
     fn open_tab(&mut self, url: &str) {
@@ -256,6 +282,7 @@ impl Browser {
         } else {
             self.push_ui();
         }
+        self.save_session();
     }
 
     fn navigate(&mut self, url: String) {
@@ -274,10 +301,79 @@ impl Browser {
     }
 
     fn relayout(&self) {
-        let _ = self.ui.set_bounds(chrome_rect(&self.window));
+        let _ = self
+            .ui
+            .set_bounds(chrome_rect(&self.window, self.find_open));
         if let Some(v) = self.active_view() {
-            let _ = v.set_bounds(content_rect(&self.window));
+            let _ = v.set_bounds(content_rect(&self.window, self.find_open));
         }
+    }
+
+    /// Remember the open tabs so the next start can restore them.
+    fn save_session(&mut self) {
+        if self.smoke {
+            return;
+        }
+        let text = session::serialize(&session::from_model(&self.model));
+        if text != self.last_session && session::save(&self.data_dir, &text).is_ok() {
+            self.last_session = text;
+        }
+    }
+
+    /// Reopen the tabs of a saved session. Only the active one is loaded; the rest wait
+    /// (suspended) until they are selected.
+    fn restore(&mut self, s: &session::Session) {
+        let ids: Vec<TabId> = s
+            .tabs
+            .iter()
+            .map(|t| self.model.restore(&t.url, &t.title))
+            .collect();
+        if let Some(&id) = ids.get(s.active).or(ids.first()) {
+            self.show(id);
+        }
+    }
+
+    fn refresh_memory(&mut self) {
+        self.memory_text = memory::format_bytes(self.sampler.sample());
+    }
+
+    // ------------------------------------------------------------ find bar
+
+    fn set_find(&mut self, open: bool) {
+        if open {
+            self.find_open = true;
+            self.relayout();
+            let _ = self.ui.focus();
+            let _ = self
+                .ui
+                .evaluate_script("window.sturm&&window.sturm.showFind(true)");
+        } else if self.find_open {
+            self.find_open = false;
+            self.relayout();
+            let _ = self
+                .ui
+                .evaluate_script("window.sturm&&window.sturm.showFind(false)");
+            if let Some(v) = self.active_view() {
+                let _ = v.evaluate_script("getSelection().removeAllRanges()");
+                let _ = v.focus();
+            }
+        }
+    }
+
+    /// Find `text` in the active page. `incremental` restarts from the start of the current match
+    /// (find-as-you-type); otherwise the search moves on to the next or previous match.
+    fn find(&self, text: &str, backwards: bool, incremental: bool) {
+        let Some(v) = self.active_view() else { return };
+        let collapse = if incremental {
+            "if(s.rangeCount)s.collapseToStart();"
+        } else {
+            ""
+        };
+        let js = format!(
+            "(()=>{{const q={};const s=getSelection();if(!q){{s.removeAllRanges();return}}{collapse}window.find(q,false,{backwards},true,false,false,false)}})()",
+            quote(text)
+        );
+        let _ = v.evaluate_script(&js);
     }
 
     // ------------------------------------------------------------------ ui
@@ -290,7 +386,7 @@ impl Browser {
             .model
             .active()
             .is_some_and(|t| lock(&self.store).is_bookmarked(&t.url));
-        let json = ui::state_json(&self.model, bookmarked);
+        let json = ui::state_json(&self.model, bookmarked, &self.memory_text);
         let _ = self
             .ui
             .evaluate_script(&format!("window.sturm&&window.sturm.render({json})"));
@@ -322,11 +418,33 @@ impl Browser {
         if let Some(id) = msg.strip_prefix("select|").and_then(|s| s.parse().ok()) {
             return self.show(id);
         }
+        if let Some(rest) = msg.strip_prefix("move|") {
+            if let Some((id, to)) = rest.split_once('|') {
+                if let (Ok(id), Ok(to)) = (id.parse(), to.parse()) {
+                    if self.model.move_tab(id, to) {
+                        self.push_ui();
+                        self.save_session();
+                    }
+                }
+            }
+            return;
+        }
+        if let Some(t) = msg.strip_prefix("find|") {
+            return self.find(t, false, true);
+        }
+        if let Some(t) = msg.strip_prefix("findnext|") {
+            return self.find(t, false, false);
+        }
+        if let Some(t) = msg.strip_prefix("findprev|") {
+            return self.find(t, true, false);
+        }
         match msg {
             "ready" => {
                 self.ui_ready = true;
+                self.refresh_memory();
                 self.push_ui();
             }
+            "findclose" => self.set_find(false),
             "new" => self.on_key("new"),
             other => self.on_key(other),
         }
@@ -343,6 +461,7 @@ impl Browser {
                 }
             }
             "focus" => self.focus_address_bar(),
+            "find" => self.set_find(true),
             "reload" => {
                 let loading = self.model.active().is_some_and(|t| t.loading);
                 if let Some(v) = self.active_view() {
@@ -416,6 +535,7 @@ impl Browser {
                 }
             }
             UserEvent::Key(k) => self.on_key(&k),
+            UserEvent::Smoke(r) => self.smoke_find = Some(r.contains("履歴")),
             UserEvent::OpenTab(url) => {
                 if input::host_of(&url).is_some() {
                     self.open_tab(&url);
@@ -425,6 +545,7 @@ impl Browser {
                 self.model.set_title(id, title);
                 self.remember_visit(id);
                 self.push_ui();
+                self.save_session();
                 if self.model.active_id() == Some(id) {
                     self.sync_title();
                 }
@@ -439,6 +560,9 @@ impl Browser {
                     self.first_load_done = true;
                 }
                 self.push_ui();
+                if done {
+                    self.save_session();
+                }
                 if self.smoke && done {
                     self.smoke_advance(id, flow);
                 }
@@ -465,6 +589,16 @@ impl Browser {
             }
             1 => {
                 let ok = self.model.len() == 2 && self.views.len() == 2;
+                // Find-in-page: select the heading of the history page and read the selection back.
+                if let Some(v) = self.active_view() {
+                    let p = self.proxy.clone();
+                    let _ = v.evaluate_script_with_callback(
+                        "(()=>{window.find('履歴',false,false,true,false,false,false);return getSelection().toString()})()",
+                        move |r| {
+                            let _ = p.send_event(UserEvent::Smoke(r));
+                        },
+                    );
+                }
                 self.smoke_step = 2;
                 self.open_tab("sturm://bookmarks");
                 self.smoke_expect = self.model.active_id();
@@ -497,6 +631,11 @@ impl Browser {
                     && suspended == 1
                     && self.model.active_id() == self.smoke_first;
                 if ok {
+                    if let Err(why) = self.smoke_extras() {
+                        eprintln!("SMOKE FAILED: {why}");
+                        *flow = ControlFlow::ExitWithCode(1);
+                        return;
+                    }
                     let first = self.smoke_first.unwrap_or(0);
                     self.close_tab(first);
                     println!("SMOKE OK");
@@ -515,6 +654,42 @@ impl Browser {
             );
             *flow = ControlFlow::ExitWithCode(1);
         }
+    }
+
+    /// Checks for find, reorder, session and memory, run at the end of the smoke test.
+    fn smoke_extras(&mut self) -> Result<(), String> {
+        if self.smoke_find != Some(true) {
+            return Err(format!(
+                "find-in-page did not select the text ({:?})",
+                self.smoke_find
+            ));
+        }
+        // Reorder: move the last tab to the front.
+        let last = self.model.tabs().last().map(|t| t.id).ok_or("no tabs")?;
+        if !self.model.move_tab(last, 0) || self.model.tabs()[0].id != last {
+            return Err("reordering tabs failed".into());
+        }
+        // Session: what we would save must parse back to the same tabs.
+        let snap = session::from_model(&self.model);
+        if snap.tabs.len() != 2 || session::parse(&session::serialize(&snap)) != snap {
+            return Err(format!(
+                "session round-trip failed ({} tabs)",
+                snap.tabs.len()
+            ));
+        }
+        // Memory: this process alone uses some.
+        self.refresh_memory();
+        if self.memory_text.is_empty() {
+            return Err("memory sampling returned nothing".into());
+        }
+        // Find bar: it takes space from the page and gives it back.
+        self.set_find(true);
+        let open = self.find_open && ui::chrome_height(true) > ui::chrome_height(false);
+        self.set_find(false);
+        if !open || self.find_open {
+            return Err("find bar did not open and close".into());
+        }
+        Ok(())
     }
 
     fn remember_visit(&self, id: TabId) {
@@ -536,18 +711,14 @@ impl Browser {
             *flow = ControlFlow::ExitWithCode(1);
             return;
         }
-        if self.suspend_ms == 0 {
-            return;
+        if self.suspend_ms != 0 {
+            let now = self.now_ms();
+            for id in self.model.suspend_candidates(now, self.suspend_ms) {
+                self.views.remove(&id);
+                self.model.set_suspended(id, true);
+            }
         }
-        let now = self.now_ms();
-        let victims = self.model.suspend_candidates(now, self.suspend_ms);
-        if victims.is_empty() {
-            return;
-        }
-        for id in victims {
-            self.views.remove(&id);
-            self.model.set_suspended(id, true);
-        }
+        self.refresh_memory();
         self.push_ui();
     }
 }
@@ -602,8 +773,8 @@ pub fn run(opts: Options) -> ! {
     });
 
     let p_ui = proxy.clone();
-    let chrome = WebViewBuilder::new_with_web_context(&mut ctx)
-        .with_bounds(chrome_rect(&window))
+    let chrome = platform(WebViewBuilder::new_with_web_context(&mut ctx))
+        .with_bounds(chrome_rect(&window, false))
         .with_html(ui::CHROME_HTML)
         .with_initialization_script(ui::SHORTCUT_JS)
         .with_ipc_handler(move |req| {
@@ -643,18 +814,32 @@ pub fn run(opts: Options) -> ! {
         smoke_expect: None,
         smoke_first: None,
         protocol_registered: false,
+        smoke_find: None,
+        data_dir: dir.clone(),
+        find_open: false,
+        sampler: Sampler::new(),
+        memory_text: String::new(),
+        last_session: String::new(),
         #[cfg(target_os = "linux")]
         hardening: crate::linux::Hardening::new(&dir),
     };
 
-    let start = if opts.smoke {
-        "about:blank".to_string()
+    // Reopen last time's tabs (lazily), then the page asked for on the command line.
+    let restored = if opts.smoke {
+        None
     } else {
-        opts.start_url
-            .as_deref()
-            .map_or_else(|| HOME_URL.to_string(), input::resolve)
+        session::load(&dir)
     };
-    browser.open_tab(&start);
+    if let Some(s) = &restored {
+        browser.restore(s);
+    }
+    if opts.smoke {
+        browser.open_tab("about:blank");
+    } else if let Some(url) = opts.start_url.as_deref().map(input::resolve) {
+        browser.open_tab(&url);
+    } else if restored.is_none() {
+        browser.open_tab(HOME_URL);
+    }
 
     if !opts.smoke {
         let mut hosts = lock(&store).top_hosts(8);
