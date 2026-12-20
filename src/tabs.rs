@@ -2,6 +2,41 @@
 
 pub type TabId = u32;
 
+/// Best-effort model of a tab's back/forward list, rebuilt from finished page loads.
+/// It only drives the look of the toolbar buttons; the buttons always work.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NavState {
+    entries: Vec<String>,
+    pos: usize,
+}
+
+impl NavState {
+    pub fn visit(&mut self, url: &str) {
+        if self.entries.is_empty() {
+            self.entries.push(url.to_string());
+            self.pos = 0;
+        } else if self.entries[self.pos] == url {
+            // reload or in-page change: nothing to do
+        } else if self.pos > 0 && self.entries[self.pos - 1] == url {
+            self.pos -= 1;
+        } else if self.pos + 1 < self.entries.len() && self.entries[self.pos + 1] == url {
+            self.pos += 1;
+        } else {
+            self.entries.truncate(self.pos + 1);
+            self.entries.push(url.to_string());
+            self.pos += 1;
+        }
+    }
+
+    pub fn can_back(&self) -> bool {
+        self.pos > 0
+    }
+
+    pub fn can_forward(&self) -> bool {
+        self.pos + 1 < self.entries.len()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tab {
     pub id: TabId,
@@ -11,6 +46,7 @@ pub struct Tab {
     /// The page's WebView has been destroyed to free memory; it is rebuilt on activation.
     pub suspended: bool,
     pub last_active_ms: u64,
+    pub nav: NavState,
 }
 
 impl Tab {
@@ -86,6 +122,7 @@ impl TabModel {
             loading: true,
             suspended: false,
             last_active_ms: now_ms,
+            nav: NavState::default(),
         };
         let at = self
             .active
@@ -108,6 +145,7 @@ impl TabModel {
             loading: false,
             suspended: true,
             last_active_ms: 0,
+            nav: NavState::default(),
         });
         id
     }
@@ -164,6 +202,13 @@ impl TabModel {
     pub fn set_url(&mut self, id: TabId, url: String) {
         if let Some(t) = self.get_mut(id) {
             t.url = url;
+        }
+    }
+
+    /// Record a finished page load in the tab's back/forward model.
+    pub fn visit(&mut self, id: TabId, url: &str) {
+        if let Some(t) = self.get_mut(id) {
+            t.nav.visit(url);
         }
     }
 
@@ -308,6 +353,36 @@ mod tests {
         assert_eq!(m.len(), 2);
         let c = m.open("https://c.example/", 5);
         assert_eq!(m.tabs().last().unwrap().id, c);
+    }
+
+    #[test]
+    fn nav_state_tracks_back_and_forward() {
+        let mut n = NavState::default();
+        assert!(!n.can_back() && !n.can_forward());
+        n.visit("a");
+        n.visit("a");
+        assert!(!n.can_back());
+        n.visit("b");
+        n.visit("c");
+        assert!(n.can_back() && !n.can_forward());
+        n.visit("b");
+        assert!(n.can_back() && n.can_forward());
+        n.visit("a");
+        assert!(!n.can_back() && n.can_forward());
+        n.visit("d");
+        assert!(n.can_back() && !n.can_forward());
+        n.visit("a");
+        assert!(!n.can_back() && n.can_forward());
+    }
+
+    #[test]
+    fn model_visit_updates_active_tab() {
+        let mut m = TabModel::new();
+        let a = m.open("a", 0);
+        m.visit(a, "a");
+        m.visit(a, "b");
+        assert!(m.get(a).unwrap().nav.can_back());
+        m.visit(99, "x");
     }
 
     #[test]
