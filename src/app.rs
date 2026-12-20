@@ -1,9 +1,12 @@
 //! The windowed application: one window, one chrome WebView, one WebView per tab.
 
 use std::borrow::Cow;
+use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher};
 use std::net::ToSocketAddrs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -55,6 +58,8 @@ enum UserEvent {
     DownloadStarted(String, PathBuf),
     /// A download ended (url, path, success).
     DownloadDone(String, Option<PathBuf>, bool),
+    /// A request from the downloads page (open folder, clear list).
+    DownloadAction(pages::Action),
 }
 
 type Proxy = EventLoopProxy<UserEvent>;
@@ -148,6 +153,8 @@ struct Browser {
     model: TabModel,
     store: Arc<Mutex<Store>>,
     downloads: Arc<Mutex<Downloads>>,
+    /// Random per run; only the downloads page knows it.
+    token: Arc<String>,
     proxy: Proxy,
     started: Instant,
     suspend_ms: u64,
@@ -160,6 +167,7 @@ struct Browser {
     smoke_first: Option<TabId>,
     protocol_registered: bool,
     smoke_find: Option<bool>,
+    smoke_action: bool,
     data_dir: PathBuf,
     find_open: bool,
     sampler: Sampler,
@@ -189,6 +197,8 @@ impl Browser {
         let p_new = Mutex::new(self.proxy.clone());
         let store = Arc::clone(&self.store);
         let downloads_list = Arc::clone(&self.downloads);
+        let token = Arc::clone(&self.token);
+        let p_act = Mutex::new(self.proxy.clone());
 
         let builder = platform(WebViewBuilder::new_with_web_context(&mut self.ctx))
             .with_bounds(content_rect(&self.window, self.find_open))
@@ -228,14 +238,22 @@ impl Browser {
         } else {
             builder.with_custom_protocol("sturm".into(), move |_id, req| {
                 let uri = req.uri().to_string();
+                if let Some(action) = pages::parse_action(&uri, &token) {
+                    let _ = lock(&p_act).send_event(UserEvent::DownloadAction(action));
+                    return Response::builder()
+                        .status(204)
+                        .body(Cow::Borrowed(&b""[..]))
+                        .expect("static response");
+                }
                 let html = {
                     let s = lock(&store);
                     match pages::route(&uri) {
                         Some("history") => Some(pages::history_page(&s.recent_history(500))),
                         Some("bookmarks") => Some(pages::bookmarks_page(s.bookmarks())),
-                        Some("downloads") => {
-                            Some(pages::downloads_page(&lock(&downloads_list).newest_first()))
-                        }
+                        Some("downloads") => Some(pages::downloads_page(
+                            &lock(&downloads_list).newest_first(),
+                            &token,
+                        )),
                         _ => None,
                     }
                 };
@@ -580,6 +598,19 @@ impl Browser {
                 lock(&self.downloads).start(&url, path, Self::unix_ts());
                 self.push_ui();
             }
+            UserEvent::DownloadAction(action) => {
+                match action {
+                    pages::Action::OpenFolder(id) => {
+                        let path = lock(&self.downloads).get(id).map(|d| d.path.clone());
+                        if let Some(p) = path {
+                            open_folder(&p);
+                        }
+                    }
+                    pages::Action::ClearDownloads => lock(&self.downloads).clear_finished(),
+                }
+                self.smoke_action = true;
+                self.push_ui();
+            }
             UserEvent::DownloadDone(url, path, ok) => {
                 lock(&self.downloads).finish(&url, path, ok);
                 self.push_ui();
@@ -651,6 +682,13 @@ impl Browser {
                         },
                     );
                 }
+                // A request that carries the run's token must reach the browser (and be handled).
+                if let Some(v) = self.active_view() {
+                    let _ = v.evaluate_script(&format!(
+                        "new Image().src='sturm://downloads/clear?t={}'",
+                        self.token
+                    ));
+                }
                 self.smoke_step = 2;
                 self.open_tab("sturm://bookmarks");
                 self.smoke_expect = self.model.active_id();
@@ -716,6 +754,9 @@ impl Browser {
                 self.smoke_find
             ));
         }
+        if !self.smoke_action {
+            return Err("downloads action with the token was not delivered".into());
+        }
         // Reorder: move the last tab to the front.
         let last = self.model.tabs().last().map(|t| t.id).ok_or("no tabs")?;
         if !self.model.move_tab(last, 0) || self.model.tabs()[0].id != last {
@@ -772,6 +813,38 @@ impl Browser {
         }
         self.refresh_memory();
         self.push_ui();
+    }
+}
+
+/// Random per-run token (std's hasher is randomly seeded, so no extra dependency is needed).
+fn make_token() -> String {
+    let mut out = String::new();
+    for _ in 0..2 {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u32(std::process::id());
+        out.push_str(&format!("{:016x}", h.finish()));
+    }
+    out
+}
+
+/// Show the folder of a downloaded file in the system file manager. The file itself is never run.
+fn open_folder(path: &Path) {
+    #[cfg(windows)]
+    let child = {
+        use std::os::windows::process::CommandExt;
+        Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .spawn()
+    };
+    #[cfg(not(windows))]
+    let child = Command::new("xdg-open")
+        .arg(path.parent().unwrap_or(path))
+        .spawn();
+    if let Ok(mut c) = child {
+        // Reap the helper so it does not linger as a zombie.
+        std::thread::spawn(move || {
+            let _ = c.wait();
+        });
     }
 }
 
@@ -858,6 +931,7 @@ pub fn run(opts: Options) -> ! {
         model: TabModel::new(),
         store: Arc::clone(&store),
         downloads: Arc::new(Mutex::new(Downloads::new())),
+        token: Arc::new(make_token()),
         proxy,
         started: Instant::now(),
         suspend_ms: suspend_minutes * 60_000,
@@ -870,6 +944,7 @@ pub fn run(opts: Options) -> ! {
         smoke_first: None,
         protocol_registered: false,
         smoke_find: None,
+        smoke_action: false,
         data_dir: dir.clone(),
         find_open: false,
         sampler: Sampler::new(),
