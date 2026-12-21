@@ -52,7 +52,7 @@ pub fn from_model(model: &TabModel) -> Session {
             active = tabs.len();
         }
         tabs.push(SessionTab {
-            url: t.url.clone(),
+            url: pages::display_url(&t.url),
             title: t.title.clone(),
         });
         if tabs.len() == MAX_TABS {
@@ -143,6 +143,16 @@ mod tests {
             ]
         );
         assert_eq!(s.active, 2);
+    }
+
+    #[test]
+    fn internal_pages_are_saved_in_the_portable_form() {
+        let mut m = TabModel::new();
+        m.open("http://sturm.history/", 0);
+        m.open("https://a.example/", 0);
+        let s = from_model(&m);
+        assert_eq!(s.tabs[0].url, "sturm://history");
+        assert_eq!(s.tabs[1].url, "https://a.example/");
     }
 
     #[test]

@@ -19,23 +19,42 @@ pub fn escape_html(s: &str) -> String {
     out
 }
 
-/// Which built-in page a URL points to (`history` or `bookmarks`), on every platform.
+/// Path segments of a built-in page URL, with the page name first, on every platform:
 ///
-/// Linux serves `sturm://history`; Windows rewrites custom schemes to
-/// `http://sturm.localhost/history`.
-pub fn route(url: &str) -> Option<&'static str> {
-    let rest = url.split_once("://")?.1;
-    let rest = rest.split(['?', '#']).next().unwrap_or("");
-    let mut parts = rest.split('/').filter(|p| !p.is_empty());
-    let first = parts.next()?.to_ascii_lowercase();
-    let name = if first == "sturm.localhost" || first == "sturm.localhost:80" {
-        parts.next()?.to_ascii_lowercase()
-    } else if url.to_ascii_lowercase().starts_with("sturm://") {
-        first
+/// * `sturm://history/x` (Linux, and what the page handlers receive everywhere)
+/// * `http://sturm.history/x` (what WebView2 shows: it rewrites `sturm://name` to `http://sturm.name`)
+/// * `http://sturm.localhost/history/x` (older form, kept for compatibility)
+fn segments(url: &str) -> Option<Vec<String>> {
+    let (scheme, rest) = url.split_once("://")?;
+    let rest = rest.split(['?', '#']).next()?;
+    let mut parts = rest
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .map(str::to_ascii_lowercase);
+    let host = parts.next()?;
+    let mut out = Vec::new();
+    match scheme.to_ascii_lowercase().as_str() {
+        "sturm" => out.push(host),
+        "http" | "https" => {
+            let host = host.split(':').next().unwrap_or("");
+            let name = host.strip_prefix("sturm.")?;
+            if name != "localhost" {
+                out.push(name.to_string());
+            }
+        }
+        _ => return None,
+    }
+    out.extend(parts);
+    if out.is_empty() {
+        None
     } else {
-        return None;
-    };
-    match name.as_str() {
+        Some(out)
+    }
+}
+
+/// Which built-in page a URL points to (`history`, `bookmarks` or `downloads`), on every platform.
+pub fn route(url: &str) -> Option<&'static str> {
+    match segments(url)?.first()?.as_str() {
         "history" => Some("history"),
         "bookmarks" => Some("bookmarks"),
         "downloads" => Some("downloads"),
@@ -52,20 +71,14 @@ pub enum Action {
     ClearDownloads,
 }
 
-/// Parse `sturm://downloads/open?id=3&t=TOKEN` (or the Windows `http://sturm.localhost/...` form).
+/// Parse `sturm://downloads/open?id=3&t=TOKEN` (also in the Windows `http://sturm.downloads/...` form).
 /// The token is random per run and only appears inside the downloads page, so other web pages
 /// cannot trigger actions by requesting these URLs.
 pub fn parse_action(url: &str, token: &str) -> Option<Action> {
-    let rest = url.split_once("://")?.1;
-    let (path, query) = rest.split_once('?')?;
-    let mut segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    if segs
-        .first()
-        .is_some_and(|s| s.eq_ignore_ascii_case("sturm.localhost"))
-    {
-        segs.remove(0);
-    }
-    if segs.len() != 2 || !segs[0].eq_ignore_ascii_case("downloads") {
+    let (_, query) = url.split_once('?')?;
+    let query = query.split('#').next().unwrap_or("");
+    let segs = segments(url)?;
+    if segs.len() != 2 || segs[0] != "downloads" {
         return None;
     }
     let mut id = None;
@@ -80,7 +93,7 @@ pub fn parse_action(url: &str, token: &str) -> Option<Action> {
     if !ok {
         return None;
     }
-    match segs[1] {
+    match segs[1].as_str() {
         "open" => id.map(Action::OpenFolder),
         "clear" => Some(Action::ClearDownloads),
         _ => None,
@@ -255,6 +268,11 @@ mod tests {
         assert_eq!(route("sturm://history"), Some("history"));
         assert_eq!(route("sturm://bookmarks/"), Some("bookmarks"));
         assert_eq!(route("http://sturm.localhost/history"), Some("history"));
+        assert_eq!(route("http://sturm.history/"), Some("history"));
+        assert_eq!(route("http://sturm.bookmarks"), Some("bookmarks"));
+        assert_eq!(route("http://sturm.downloads:80/"), Some("downloads"));
+        assert_eq!(route("http://sturm.other/"), None);
+        assert_eq!(route("http://example.com/sturm.history"), None);
         assert_eq!(
             route("https://sturm.localhost/bookmarks?x=1"),
             Some("bookmarks")
@@ -334,6 +352,14 @@ mod tests {
         assert_eq!(
             parse_action("http://sturm.localhost/downloads/open?id=7&t=abc123", t),
             Some(Action::OpenFolder(7))
+        );
+        assert_eq!(
+            parse_action("http://sturm.downloads/clear?t=abc123", t),
+            Some(Action::ClearDownloads)
+        );
+        assert_eq!(
+            parse_action("http://sturm.history/downloads/clear?t=abc123", t),
+            None
         );
         assert_eq!(parse_action("sturm://downloads/open?id=3&t=wrong", t), None);
         assert_eq!(parse_action("sturm://downloads/open?id=3", t), None);

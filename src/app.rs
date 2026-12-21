@@ -684,9 +684,9 @@ impl Browser {
                 }
                 // A request that carries the run's token must reach the browser (and be handled).
                 if let Some(v) = self.active_view() {
-                    // WebKitGTK serves sturm://..., WebView2 serves http://sturm.localhost/...
+                    // WebKitGTK shows sturm://name; WebView2 rewrites it to http://sturm.name.
                     let _ = v.evaluate_script(&format!(
-                        "(()=>{{const b=location.protocol==='sturm:'?'sturm://downloads':location.origin+'/downloads';new Image().src=b+'/clear?t={}'}})()",
+                        "(()=>{{const b=location.protocol==='sturm:'?'sturm://downloads':location.protocol+'//sturm.downloads';new Image().src=b+'/clear?t={}'}})()",
                         self.token
                     ));
                 }
