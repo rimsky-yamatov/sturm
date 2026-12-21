@@ -80,7 +80,7 @@ WebView の履歴の位置を取る共通の方法がないので、読み込み
 
 ## 内部ページ
 
-`sturm://` というカスタムプロトコルで配信します。WebKitGTK ではプロトコルの登録が WebContext ごとに 1 回なので、Linux では最初のタブだけで登録します。WebView2 は `http://sturm.localhost/…` に書き換えるため、`pages::route` が両方の形を同じ名前に解決します。
+`sturm://` というカスタムプロトコルで配信します。WebKitGTK ではプロトコルの登録が WebContext ごとに 1 回なので、Linux では最初のタブだけで登録します。WebView2 は `sturm://history` を `http://sturm.history/` に書き換えて表示し、ハンドラには元の `sturm://history/…` の形で渡します。このためタブの URL は OS によって形が違い、`pages::route` は両方を同じページ名に解決します。セッションにはどの OS でも読める `sturm://名前` の形で保存します。
 
 ## 速さのための選択
 
