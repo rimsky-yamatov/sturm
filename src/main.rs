@@ -1,6 +1,7 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod app;
+mod fatal;
 #[cfg(target_os = "linux")]
 mod linux;
 
@@ -10,6 +11,8 @@ OPTIONS:\n    --smoke      open a window, load a blank page and exit (for CI)\n 
 ENVIRONMENT:\n    STURM_DATA_DIR            where bookmarks, history and cookies are kept\n    STURM_SUSPEND_MINUTES     free background tabs after N idle minutes (default 15, 0 = never)\n";
 
 fn main() {
+    fatal::install_panic_hook();
+    fatal::init(&app::data_dir());
     let mut opts = app::Options::default();
     let mut words: Vec<String> = Vec::new();
     for a in std::env::args().skip(1) {

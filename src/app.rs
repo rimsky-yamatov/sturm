@@ -18,6 +18,7 @@ use wry::dpi::LogicalPosition;
 use wry::http::Response;
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
+use crate::fatal;
 use sturm::blocklist;
 use sturm::downloads::{self, Downloads};
 use sturm::input::{self, HOME_URL};
@@ -282,7 +283,16 @@ impl Browser {
                 self.hardening.apply(&v);
                 self.views.insert(id, v);
             }
-            Err(e) => eprintln!("sturm: could not create a web view: {e}"),
+            Err(e) => {
+                eprintln!("sturm: could not create a web view: {e}");
+                fatal::log(&format!("could not create a tab web view: {e}"));
+                if self.views.is_empty() {
+                    fatal::fail(&format!(
+                        "ページを表示する WebView を作れませんでした。\n\n{e}\n\n{}",
+                        webview_hint()
+                    ));
+                }
+            }
         }
     }
 
@@ -857,13 +867,23 @@ fn warm_dns(hosts: Vec<String>) {
     });
 }
 
-fn data_dir() -> PathBuf {
+/// What to try when the web engine cannot start.
+fn webview_hint() -> &'static str {
+    if cfg!(windows) {
+        "WebView2 ランタイムが入っていないか、起動できません。\nWindows 7 では docs/WINDOWS7.md の手順で webview2 フォルダにランタイム 109 を置き、sturm-win7.bat から起動してください。\nWindows 10 / 11 では、Microsoft の「WebView2 ランタイム」をインストールしてください。"
+    } else {
+        "libwebkit2gtk-4.1 と libgtk-3 が入っているか確認してください。"
+    }
+}
+
+pub fn data_dir() -> PathBuf {
     std::env::var_os("STURM_DATA_DIR")
         .filter(|p| !p.is_empty())
         .map_or_else(store::default_data_dir, PathBuf::from)
 }
 
 pub fn run(opts: Options) -> ! {
+    fatal::log("creating the event loop");
     let event_loop: EventLoop<UserEvent> = EventLoopBuilder::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
@@ -871,7 +891,8 @@ pub fn run(opts: Options) -> ! {
         .with_title("Sturm")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)
-        .expect("failed to create the window");
+        .unwrap_or_else(|e| fatal::fail(&format!("ウィンドウを作れませんでした。\n\n{e}")));
+    fatal::log("window created");
 
     #[cfg(target_os = "linux")]
     let fixed = {
@@ -898,6 +919,7 @@ pub fn run(opts: Options) -> ! {
         Some(dir.join("webview"))
     });
 
+    fatal::log("creating the browser chrome (WebView)");
     let p_ui = proxy.clone();
     let chrome = platform(WebViewBuilder::new_with_web_context(&mut ctx))
         .with_bounds(chrome_rect(&window, false))
@@ -915,7 +937,13 @@ pub fn run(opts: Options) -> ! {
     let ui_view = attach(chrome, &window);
     #[cfg(target_os = "linux")]
     let ui_view = attach(chrome, &fixed);
-    let ui_view = ui_view.expect("failed to create the browser chrome");
+    let ui_view = ui_view.unwrap_or_else(|e| {
+        fatal::fail(&format!(
+            "ブラウザの画面（WebView）を作れませんでした。\n\n{e}\n\n{}",
+            webview_hint()
+        ))
+    });
+    fatal::log("browser chrome created");
 
     let suspend_minutes = std::env::var("STURM_SUSPEND_MINUTES")
         .ok()
@@ -956,6 +984,7 @@ pub fn run(opts: Options) -> ! {
     };
 
     // Reopen last time's tabs (lazily), then the page asked for on the command line.
+    fatal::log("opening tabs");
     let restored = if opts.smoke {
         None
     } else {
@@ -978,6 +1007,8 @@ pub fn run(opts: Options) -> ! {
         warm_dns(hosts);
     }
 
+    fatal::log("tabs opened");
+    fatal::log("starting the event loop");
     let tick = if opts.smoke {
         Duration::from_secs(1)
     } else {
