@@ -18,7 +18,7 @@ path = "src/main.rs"
 [dependencies]
 wry = "0.53"
 tao = "0.34"
-sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
