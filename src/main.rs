@@ -13,6 +13,7 @@ ENVIRONMENT:\n    STURM_DATA_DIR            where bookmarks, history and cookies
 fn main() {
     fatal::install_panic_hook();
     fatal::init(&app::data_dir());
+    app::use_bundled_webview2();
     let mut opts = app::Options::default();
     let mut words: Vec<String> = Vec::new();
     for a in std::env::args().skip(1) {

@@ -867,10 +867,40 @@ fn warm_dns(hosts: Vec<String>) {
     });
 }
 
+/// On Windows, use a fixed-version WebView2 runtime unpacked next to `sturm.exe` (Windows 7).
+/// A `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` set by the user always wins.
+pub fn use_bundled_webview2() {
+    #[cfg(windows)]
+    {
+        if std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").is_some_and(|v| !v.is_empty()) {
+            return;
+        }
+        let dir = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|p| p.to_path_buf()));
+        match dir {
+            Some(d) => match sturm::webview2::find_fixed_runtime(&d) {
+                Some(found) => {
+                    fatal::log(&format!(
+                        "using the WebView2 runtime in {}",
+                        found.display()
+                    ));
+                    std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &found);
+                }
+                None => fatal::log(&format!(
+                    "no WebView2 runtime found under {}; using the installed one",
+                    d.display()
+                )),
+            },
+            None => fatal::log("could not find the folder of sturm.exe"),
+        }
+    }
+}
+
 /// What to try when the web engine cannot start.
 fn webview_hint() -> &'static str {
     if cfg!(windows) {
-        "WebView2 ランタイムが入っていないか、起動できません。\nWindows 7 では docs/WINDOWS7.md の手順で webview2 フォルダにランタイム 109 を置き、sturm-win7.bat から起動してください。\nWindows 10 / 11 では、Microsoft の「WebView2 ランタイム」をインストールしてください。"
+        "WebView2 ランタイムが見つからないか、起動できません。\n\n【Windows 7】sturm.exe と同じフォルダの「webview2」フォルダに、固定バージョンのランタイム 109 を展開してください（msedgewebview2.exe が webview2 フォルダの直下か、その 1 つ下のフォルダに入っていれば自動で使われます）。\n【Windows 10 / 11】Microsoft の「WebView2 ランタイム」をインストールしてください。\n\n手順の詳細は docs/WINDOWS7.md を見てください。"
     } else {
         "libwebkit2gtk-4.1 と libgtk-3 が入っているか確認してください。"
     }

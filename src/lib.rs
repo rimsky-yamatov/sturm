@@ -10,3 +10,4 @@ pub mod session;
 pub mod store;
 pub mod tabs;
 pub mod ui;
+pub mod webview2;
