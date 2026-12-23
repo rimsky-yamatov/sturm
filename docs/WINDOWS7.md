@@ -24,6 +24,15 @@ Windows 7 では、通常の Sturm（Rust の標準ターゲット）は動き�
    ```
 4. `sturm-win7.bat` を実行する（`WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` を設定して `sturm.exe` を起動します）。
 
+## 起動できないとき
+
+1. 必ず `sturm-win7.bat` から起動してください。`sturm.exe` を直接開くと、`webview2` フォルダが使われません。
+2. 起動に失敗すると、原因を書いたメッセージが出ます（以前は「動作を停止しました」とだけ出ていました）。
+3. `%APPDATA%\Sturm\sturm.log` に、起動の進み具合が 1 行ずつ残ります。最後の行が、どこまで進んだかを示します。
+   - `browser chrome created` まで出ていれば、WebView2 は動いています。
+   - `creating the browser chrome (WebView)` が最後なら、WebView2 ランタイム 109 が見つからないか、起動できていません。`webview2` フォルダに `msedgewebview2.exe` があるか、32 ビット版と 64 ビット版（`sturm.exe` と同じ側）が合っているか確認してください。
+4. それでもメッセージなしで落ちるときは、イベントビューアー →「Windows ログ」→「アプリケーション」の「Application Error」の内容（障害のあるモジュール名と例外コード）を issue に貼ってください。
+
 ## 注意
 
 - Windows 7 は Microsoft のサポートが終了していて、WebView2 109 も更新されません。**既知の脆弱性が修正されないまま使うことになります。** 信頼できないサイトを開く用途には向きません。
